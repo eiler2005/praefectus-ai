@@ -44,7 +44,24 @@ time window, status, findings and next actions. Use the
    if an authorized key changes unexpectedly, a login cannot be attributed,
    or a protected service is unexpectedly reachable.
 
-Use a control-machine reminder for the weekly review. An eventual automated
-collector should produce local, sanitized counts and drift checks. For alerts,
-prioritize unexplained successful logins, key changes, broken security controls
-and exposure drift over raw counts of rejected bot probes.
+Run the read-only collector from the control machine to save a sanitized report
+for both reference hosts. It uses the pinned private SSH route, records SSH
+event counts and Fail2ban status, and compares listener and Docker publication
+fingerprints with the previous report. Review identities and provider firewall
+rules separately using the checklist above.
+
+```bash
+python3 modules/security-audit/bin/security-audit.py --save
+```
+
+On macOS the following command installs a user LaunchAgent for Mondays at
+10:00 local time. It takes effect on the next login and requires a logged-in
+control machine with Tailscale and non-interactive access to the SSH key and
+Vault credentials. Reports are saved under `reports/private/security-audit/`.
+
+```bash
+python3 modules/security-audit/bin/security-audit.py --install-macos-weekly
+```
+
+For alerts, prioritize unexplained successful logins, key changes, broken
+security controls and exposure drift over counts of rejected bot probes.

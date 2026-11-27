@@ -19,6 +19,10 @@ all:
           hosts:
             vps-hetzner-prod:
               vps_display_name: hetzner-routing-app-host
+              private_admin_ssh_policy: true
+              private_admin_ssh_no_x11: true
+              private_admin_ssh_max_auth_tries: 3
+              private_admin_forwarding_backup: true
               backup_enabled: true
               expected_app_dirs:
                 - /opt/maxtg-bridge
@@ -93,6 +97,10 @@ all:
                   expected_scope: docker_bridge
             vps-hostkey-hermes:
               private_admin_ssh_policy: true
+              private_admin_wan_ssh_closed: true
+              private_admin_ssh_no_x11: true
+              private_admin_ssh_max_auth_tries: 3
+              maxgram_wan_firewall_expected: true
               # Eight vCPUs: sustained load thresholds scale with host capacity.
               loadavg_warn: 8.0
               loadavg_crit: 16.0

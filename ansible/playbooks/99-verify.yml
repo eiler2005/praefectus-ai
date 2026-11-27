@@ -254,13 +254,17 @@
       ansible.builtin.raw: |
         set -- $SSH_CONNECTION
         operator=$(id -un)
+        expected_max={{ private_admin_ssh_max_auth_tries | default(0) | int }}
+        no_x11={{ 1 if (private_admin_ssh_no_x11 | default(false) | bool) else 0 }}
         if sudo -n /usr/sbin/sshd -t; then
           for account in root "$operator"; do
             effective=$(sudo -n /usr/sbin/sshd -T -C "user=$account,host=$1,addr=$1,laddr=$3,lport=$4") || effective=
             if printf '%s\n' "$effective" | grep -Fxq 'permitrootlogin no' &&
                printf '%s\n' "$effective" | grep -Fxq 'passwordauthentication no' &&
                printf '%s\n' "$effective" | grep -Fxq 'kbdinteractiveauthentication no' &&
-               printf '%s\n' "$effective" | grep -Fxq 'pubkeyauthentication yes'; then
+               printf '%s\n' "$effective" | grep -Fxq 'pubkeyauthentication yes' &&
+               { [ "$no_x11" -eq 0 ] || printf '%s\n' "$effective" | grep -Fxq 'x11forwarding no'; } &&
+               { [ "$expected_max" -eq 0 ] || printf '%s\n' "$effective" | grep -Fxq "maxauthtries $expected_max"; }; then
               echo 'OK effective SSH authentication'
             else
               echo 'FAIL effective SSH authentication'
@@ -284,16 +288,89 @@
         else
           echo 'FAIL Fail2ban sshd jail'
         fi
+        {% if private_admin_forwarding_backup | default(false) | bool %}
+        backup=/etc/ssh/sshd_config_ghostroute_backup
+        check_backup() {
+          systemctl is-active --quiet ghostroute-management-backup-ssh.service || return 1
+          sudo -n /usr/sbin/sshd -t -f "$backup" || return 1
+          base=$(sudo -n /usr/sbin/sshd -T -f "$backup") || return 1
+          backup_user=$(printf '%s\n' "$base" | awk '$1=="allowusers" && NF==2 {print $2}')
+          backup_port=$(printf '%s\n' "$base" | awk '$1=="port" && NF==2 {print $2}')
+          case "$backup_user" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+          case "$backup_port" in ''|*[!0-9]*) return 1 ;; esac
+          settings=$(sudo -n /usr/sbin/sshd -T -f "$backup" -C "user=$backup_user,host=$1,addr=$1,laddr=$3,lport=$backup_port") || return 1
+          for setting in 'permitrootlogin no' 'pubkeyauthentication yes' 'passwordauthentication no' \
+                         'kbdinteractiveauthentication no' 'permittty no' 'x11forwarding no' \
+                         'allowtcpforwarding local' 'allowagentforwarding no' 'gatewayports no' \
+                         'maxsessions 0' 'forcecommand /usr/sbin/nologin'; do
+            printf '%s\n' "$settings" | grep -Fxq "$setting" || return 1
+          done
+          destination=$(printf '%s\n' "$settings" | awk '$1=="permitopen" {print}')
+          [ "$(printf '%s\n' "$destination" | wc -l)" -eq 1 ] &&
+            printf '%s\n' "$destination" | grep -Eq '^permitopen [^*[:space:]]+:[0-9]+$'
+        }
+        if check_backup "$@"; then
+          echo 'OK forwarding-only SSH backup policy'
+        else
+          echo 'FAIL forwarding-only SSH backup policy'
+        fi
+        {% endif %}
       register: vfy_private_ssh_raw
       changed_when: false
       check_mode: false
       when: private_admin_ssh_policy | default(false) | bool
 
+    - name: "verify | WAN SSH blocking policy"
+      ansible.builtin.raw: |
+        set -- $SSH_CONNECTION
+        if systemctl is-active --quiet praefectus-wan-ssh.service &&
+           systemctl is-enabled --quiet praefectus-wan-ssh.service &&
+           sudo -n nft -n list chain inet praefectus_wan_ssh ingress |
+             grep -Eq "iifname .* tcp dport $4 counter.* drop"; then
+          echo 'OK WAN SSH blocking policy'
+        else
+          echo 'FAIL WAN SSH blocking policy'
+        fi
+      register: vfy_wan_ssh_raw
+      changed_when: false
+      check_mode: false
+      when: private_admin_wan_ssh_closed | default(false) | bool
+
+    - name: "verify | Maxgram watchdog WAN source restriction"
+      ansible.builtin.raw: |
+        sender={{ lookup('ansible.builtin.pipe', inventory_dir ~ '/../scripts/vault-get.sh --host vps-hetzner-prod ssh_host') | quote }}
+        wan=$(/usr/sbin/ip -4 route get "$sender" | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
+        systemctl is-active --quiet praefectus-watchdog-push.service &&
+          systemctl is-enabled --quiet praefectus-watchdog-push.service &&
+          systemctl show praefectus-watchdog-push.service -p Before --value | grep -qw docker.service &&
+          test -n "$wan" &&
+          sudo -n nft -n list chain inet praefectus_watchdog_push ingress |
+            awk -v src="$sender" -v iface="\"$wan\"" '
+              /hook prerouting priority (mangle|-150); policy accept/ {hook=1}
+              $1=="iifname" {
+                rules++
+                if ($2!=iface || $3!="fib" || $4!="daddr" || $5!="type" || ($6!="local" && $6!=2)) next
+                if (rules==1 && $7=="ip" && $8=="saddr" && $9==src &&
+                    $10=="tcp" && $11=="dport" && $12==18151 && $NF=="accept") allow=1
+                if (rules==2 && $7=="tcp" && $8=="dport" && $9==18151 && $NF=="drop") deny=1
+              }
+              END {exit !(hook && rules==2 && allow && deny)}
+            '
+      register: vfy_maxgram_wan_raw
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+      when: maxgram_wan_firewall_expected | default(false) | bool
+
     - name: "verify | set host guardrail facts"
       ansible.builtin.set_fact:
         vfy_host_files_failed: "{{ 'MISSING ' in (vfy_host_files_raw.stdout | default('')) }}"
         vfy_systemd_timers_failed: "{{ 'FAIL ' in (vfy_systemd_timers_raw.stdout | default('')) }}"
-        vfy_private_ssh_failed: "{{ 'FAIL ' in (vfy_private_ssh_raw.stdout | default('')) }}"
+        vfy_private_ssh_failed: >-
+          {{ 'FAIL ' in (vfy_private_ssh_raw.stdout | default(''))
+             or 'FAIL ' in (vfy_wan_ssh_raw.stdout | default('')) }}
+        vfy_maxgram_wan_failed: "{{ (maxgram_wan_firewall_expected | default(false) | bool) and (vfy_maxgram_wan_raw.rc | default(1) != 0) }}"
         vfy_restricted_listeners_failed: >-
           {{ 'MISSING ' in (vfy_restricted_listeners_raw.stdout | default(''))
              or 'UNSAFE ' in (vfy_restricted_listeners_raw.stdout | default(''))
@@ -326,7 +403,8 @@
           - "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
           - "Restricted TCP listeners:"
           - "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
-          - "Private SSH policy: {{ vfy_private_ssh_raw.stdout_lines | default([]) }}"
+          - "Private SSH policy: {{ (vfy_private_ssh_raw.stdout_lines | default([])) + (vfy_wan_ssh_raw.stdout_lines | default([])) }}"
+          - "Maxgram WAN firewall: {{ 'FAIL' if vfy_maxgram_wan_failed | bool else ('OK' if maxgram_wan_firewall_expected | default(false) | bool else 'n/a') }}"
           - "============================================================"
 
     # ---- REPORTS (before fail tasks, so report is always written) ----
@@ -340,6 +418,7 @@
                         or vfy_host_files_failed | bool
                         or vfy_systemd_timers_failed | bool
                          or vfy_private_ssh_failed | bool
+                         or vfy_maxgram_wan_failed | bool
                         or vfy_restricted_listeners_failed | bool)
              else 'warn' if (vfy_disk_pct | int >= (vault_disk_warn_pct | default(80)) | int
                              or vfy_mem_mb | int < (vault_mem_warn_mb | default(500)) | int
@@ -361,7 +440,8 @@
           host_files: "{{ vfy_host_files_raw.stdout_lines | default([]) }}"
           systemd_timers: "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
           restricted_tcp_listeners: "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
-          private_ssh_policy: "{{ vfy_private_ssh_raw.stdout_lines | default([]) }}"
+          private_ssh_policy: "{{ (vfy_private_ssh_raw.stdout_lines | default([])) + (vfy_wan_ssh_raw.stdout_lines | default([])) }}"
+          maxgram_wan_firewall: "{{ 'fail' if vfy_maxgram_wan_failed | bool else ('ok' if maxgram_wan_firewall_expected | default(false) | bool else 'n/a') }}"
 
     - name: "verify | ensure health report dir"
       ansible.builtin.file:
@@ -442,7 +522,7 @@
           ```
           ## Private SSH policy
 
-          {{ vfy_private_ssh_raw.stdout_lines | default([]) | join('\n') }}
+          {{ ((vfy_private_ssh_raw.stdout_lines | default([])) + (vfy_wan_ssh_raw.stdout_lines | default([]))) | join('\n') }}
       delegate_to: localhost
       become: false
       check_mode: false
@@ -451,6 +531,11 @@
       ansible.builtin.fail:
         msg: "CRITICAL: private SSH policy failed. See the private SSH checks in the health report."
       when: vfy_private_ssh_failed | bool
+
+    - name: "verify | fail if the Maxgram watchdog source rule drifted"
+      ansible.builtin.fail:
+        msg: "CRITICAL: Maxgram watchdog receiver WAN source restriction failed verification."
+      when: vfy_maxgram_wan_failed | bool
 
     - name: "verify | fail if disk critical"
       ansible.builtin.fail:

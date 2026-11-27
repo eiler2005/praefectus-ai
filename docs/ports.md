@@ -21,19 +21,23 @@ provider/firewall source restrictions from bind addresses alone.
   `8443`/`54321`, resolver control `8953`; resolver `15353` and restricted
   watchdog receiver `18151`.
 - Hetzner resolver `15353` also binds a host interface, not only Docker/loopback.
-  Hermes watchdog `18151` binds all IPv4 interfaces. Source restriction remains
-  a firewall/provider verification item; these observations do not establish
-  safe public reachability. Do not broaden their intended source contracts.
+  Hermes watchdog `18151` binds all IPv4 interfaces and is source-filtered
+  before Docker DNAT. The read-only health gate verifies that rule against the
+  Hetzner address in Vault.
+- Hermes administrative SSH remains a listening socket for Tailscale. The host
+  firewall blocks new WAN SSH connections. Hetzner's SSH source allowlist and
+  recovery listener remain part of the routing and recovery contracts.
 
 ---
 
 ## Public ports (`0.0.0.0` / `::`)
 
-Ports intentionally exposed to the public internet.
+Services with public or wildcard bindings. The SSH row describes the listener.
+For its effective exposure, see the host-specific firewall policy above.
 
 | Port | Protocol | Service | Process / container | Owner | Healthcheck |
 |---|---|---|---|---|---|
-| 22 | TCP | sshd | system (sshd) | PraefectusAI | `nc -z <host> 22` |
+| 22 | TCP | sshd with host-level ingress rules | system (sshd) | PraefectusAI | Test from the allowed administration network and a separate outside source |
 | 80 | TCP | HTTP → HTTPS redirect, ACME challenge | system (caddy / nginx) | application owner | `curl -I http://<host>/` |
 | 443 | TCP | HTTPS + SNI-routed routing surfaces; Hermes owned egress uses Caddy layer4 with exact-SNI app routes (Cheap Intelligence digest → `8444`, Career Copilot → `8445`) | system or container Caddy | application owner / routing project | TLS handshake |
 | 2087 | TCP | Admin console dedicated HTTPS listener | system reverse proxy | application owner / routing project | TLS handshake |
@@ -51,7 +55,7 @@ Ports that must be reachable only from a defined source network (Docker bridge, 
 |---|---|---|---|---|---|
 | 15353 | TCP+UDP | Internal DNS resolver (Unbound) | 172.22.0.0/16 (Docker bridge) | application owner | Optional; UFW rule remains for diagnostics |
 | 18057 | TCP | Channel M reverse MAX egress listener | compose Docker bridge only | router_configuration / maxtg_bridge | Internal SSH remote-forward endpoint; guarded by firewall + stale-listener watchdog; not public UFW/cloud-firewall exposure |
-| 18151 | TCP | maxtg-bridge external watchdog push receiver | production host `/32` only | `maxtg_bridge` | HMAC-signed status snapshots; UFW on the observer host plus a matching outbound rule in the production host's cloud firewall |
+| 18151 | TCP | maxtg-bridge external watchdog push receiver | production host `/32` only | `maxtg_bridge` | HMAC signatures, Hermes nftables before Docker DNAT and a matching outbound rule in the production host's cloud firewall |
 
 ## Private ports (`127.0.0.1` — internal only)
 

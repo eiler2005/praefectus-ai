@@ -1,0 +1,113 @@
+---
+- name: Enforce the Maxgram watchdog WAN source restriction before Docker DNAT
+  hosts: vps-hostkey-hermes
+  gather_facts: false
+  become: true
+  vars:
+    watchdog_sender: >-
+      {{ lookup('ansible.builtin.pipe', inventory_dir
+         ~ '/../scripts/vault-get.sh --host vps-hetzner-prod ssh_host') }}
+    watchdog_public_interface: "{{ (watchdog_route.stdout | from_json)[0].dev }}"
+    watchdog_rules_path: /etc/praefectus-watchdog-push.nft
+    watchdog_filter_unit: praefectus-watchdog-push.service
+    watchdog_rules: |
+      add table inet praefectus_watchdog_push
+      flush table inet praefectus_watchdog_push
+      table inet praefectus_watchdog_push {
+          chain ingress {
+              type filter hook prerouting priority -150; policy accept;
+              iifname "{{ watchdog_public_interface }}" fib daddr type local ip saddr {{ watchdog_sender }} tcp dport 18151 counter accept
+              iifname "{{ watchdog_public_interface }}" fib daddr type local tcp dport 18151 counter drop
+          }
+      }
+  tasks:
+    - name: Require one target and an IPv4 watchdog sender
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - watchdog_sender is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
+      no_log: true
+
+    - name: Find the public route back to the sender
+      ansible.builtin.command:
+        argv: [ip, -j, -4, route, get, "{{ watchdog_sender }}"]
+      register: watchdog_route
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Read the existing host firewall rule set
+      ansible.builtin.command: iptables-save -t filter
+      register: watchdog_iptables
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Confirm this implements the existing permitted source
+      ansible.builtin.assert:
+        that:
+          - watchdog_public_interface is match('^[a-zA-Z0-9_.-]+$')
+          - watchdog_public_interface not in ['lo', 'tailscale0']
+          - >-
+            watchdog_iptables.stdout is search(
+              '(?m)^-A ufw-user-input(?=.* -s ' ~ (watchdog_sender | regex_escape)
+              ~ '/32 )(?=.* --dport 18151 )(?=.* -j ACCEPT(?: |$)).*$')
+      no_log: true
+
+    - name: Validate the complete nftables transaction
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, -c, -f, '-']
+        stdin: "{{ watchdog_rules }}"
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Install the rule file
+      ansible.builtin.copy:
+        content: "{{ watchdog_rules }}"
+        dest: "{{ watchdog_rules_path }}"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: /usr/sbin/nft -c -f %s
+      register: watchdog_rule_file
+      diff: false
+      no_log: true
+
+    - name: Install the filter loader
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ watchdog_filter_unit }}"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=PraefectusAI Maxgram watchdog ingress filter
+          Before=docker.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f {{ watchdog_rules_path }}
+          ExecReload=/usr/sbin/nft -f {{ watchdog_rules_path }}
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Enable and load the filter
+      ansible.builtin.systemd_service:
+        name: "{{ watchdog_filter_unit }}"
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'reloaded' if watchdog_rule_file.changed else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Verify the scoped chain is loaded
+      ansible.builtin.command: /usr/sbin/nft -n list chain inet praefectus_watchdog_push ingress
+      register: watchdog_live
+      changed_when: false
+      failed_when: >-
+        watchdog_live.rc != 0 or watchdog_sender not in watchdog_live.stdout
+        or 'tcp dport 18151 counter' not in watchdog_live.stdout or 'drop' not in watchdog_live.stdout
+      no_log: true
+      when: not ansible_check_mode

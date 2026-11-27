@@ -81,7 +81,7 @@ dependency.
    the server host key via the existing trusted connection or provider console
    and register it in `known_hosts` for the private destination.
 2. Open a fresh private SSH session from the Mac and test `sudo`. Repeat the
-   test from a second network, such as a mobile hotspot, and run the health
+   test from a second available network on the same Mac, then run the health
    gate over the private route.
 
    ```bash
@@ -113,6 +113,28 @@ dependency.
    private network that the public SSH listeners targeted by the change are
    unreachable. Repeat the private SSH and health checks. If access regresses,
    restore the previous allow rules from the held session or provider console.
+
+Before the permanent WAN change, test a temporary firewall rule with an
+automatic rollback timer. Verify an active login through the provider console.
+Check that a new private SSH session and sudo work, then probe the public SSH
+endpoint from a source that reached it before the test. Confirm the firewall
+drop counter increases and that approved public application probes still pass.
+Restore the previous policy after the test. Follow up on unclassified SSH
+clients before making the rule persistent.
+
+For Hermes, preview the persistent rule from the `ansible` directory. Keep
+the provider shell open while applying it.
+
+```bash
+VPS_SSH_ROUTE=private ansible-playbook playbooks/46-hermes-private-ssh.yml --check --diff
+```
+
+After migrating or confirming every public SSH consumer, apply the same
+playbook with `-e hermes_wan_ssh_ready=true`. It arms a five-minute rollback
+before loading the firewall. After confirming a fresh private login, sudo,
+external SSH blocking and the expected public services, stop
+`praefectus-wan-ssh-rollback.timer` from the private session. Leave the timer
+armed if any acceptance check fails.
 
 Review HTTPS and other intentional public services separately using the
 [port map](../ports.md) and [ownership matrix](../ownership-matrix.md).

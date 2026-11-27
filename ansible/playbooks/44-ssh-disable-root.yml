@@ -12,6 +12,7 @@
           - ansible_play_hosts_all | length == 1
           - vps_ssh_route == 'private'
           - ansible_user != 'root'
+          - private_admin_ssh_max_auth_tries is not defined or (private_admin_ssh_max_auth_tries | int > 0)
         fail_msg: Use a non-root account with VPS_SSH_ROUTE=private and limit this play to one VPS.
 
     - name: Verify the connection endpoint before editing SSH
@@ -23,6 +24,16 @@
       no_log: true
       become: false
 
+    - name: Verify provider recovery and X11 use before changing client options
+      ansible.builtin.raw: |
+        who | awk '$1=="root" && $2 ~ /^tty/ {ok=1} END{exit !ok}' || exit 1
+        listeners=$(sudo -n ss -H -lntp) || exit 1
+        printf '%s\n' "$listeners" | awk '/sshd/ && $4 ~ /:60[0-9][0-9]$/ {used=1} END{exit used}'
+      become: false
+      changed_when: false
+      check_mode: false
+      when: private_admin_ssh_no_x11 | default(false) | bool or private_admin_ssh_max_auth_tries is defined
+
     - name: Install and validate the root policy before reload
       block:
         - name: Install the SSH configuration fragment
@@ -30,6 +41,12 @@
             dest: "{{ ssh_root_policy }}"
             content: |
               PermitRootLogin no
+              {% if private_admin_ssh_no_x11 | default(false) | bool %}
+              X11Forwarding no
+              {% endif %}
+              {% if private_admin_ssh_max_auth_tries is defined %}
+              MaxAuthTries {{ private_admin_ssh_max_auth_tries | int }}
+              {% endif %}
             owner: root
             group: root
             mode: '0644'
@@ -47,6 +64,12 @@
               printf '%s\n' "$effective" | grep -Fxq 'passwordauthentication no' || exit 1
               printf '%s\n' "$effective" | grep -Fxq 'kbdinteractiveauthentication no' || exit 1
               printf '%s\n' "$effective" | grep -Fxq 'pubkeyauthentication yes' || exit 1
+            {% if private_admin_ssh_no_x11 | default(false) | bool %}
+              printf '%s\n' "$effective" | grep -Fxq 'x11forwarding no' || exit 1
+            {% endif %}
+            {% if private_admin_ssh_max_auth_tries is defined %}
+              printf '%s\n' "$effective" | grep -Fxq 'maxauthtries {{ private_admin_ssh_max_auth_tries | int }}' || exit 1
+            {% endif %}
             done
           changed_when: false
           become: false

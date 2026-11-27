@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import jinja2
 import yaml
 
 
@@ -125,7 +126,8 @@ class SSHRouteTests(unittest.TestCase):
 
 
 class PrivateSSHPolicyTests(unittest.TestCase):
-    def check_policy(self, root="no", shields="false", jail="up"):
+    def check_policy(self, root="no", shields="false", jail="up", max_tries=3, x11="no",
+                     backup=False, permitopen="router.example.invalid:22"):
         playbook = ROOT / "ansible/playbooks/99-verify.yml"
         class PlaybookLoader(yaml.SafeLoader):
             pass
@@ -134,6 +136,12 @@ class PrivateSSHPolicyTests(unittest.TestCase):
         tasks = yaml.load(playbook.read_text(), Loader=PlaybookLoader)[0]["tasks"]
         command = next(task["ansible.builtin.raw"] for task in tasks
                        if task["name"] == "verify | private administration policy")
+        renderer = jinja2.Environment()
+        renderer.filters["bool"] = bool
+        command = renderer.from_string(command).render(
+            private_admin_ssh_no_x11=True, private_admin_ssh_max_auth_tries=3,
+            private_admin_forwarding_backup=backup,
+        )
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory)
             sudo = binary / "sudo"
@@ -143,8 +151,17 @@ class PrivateSSHPolicyTests(unittest.TestCase):
                 'case "$1:$2" in\n'
                 '  /usr/sbin/sshd:-t) exit 0 ;;\n'
                 '  /usr/sbin/sshd:-T)\n'
+                '    if [ "$3" = -f ]; then\n'
+                '      printf "%s\\n" "allowusers recovery" "permitrootlogin no" "passwordauthentication no"\n'
+                '      printf "%s\\n" "kbdinteractiveauthentication no" "pubkeyauthentication yes" "permittty no"\n'
+                '      printf "%s\\n" "allowtcpforwarding local" "allowagentforwarding no" "gatewayports no" "x11forwarding no"\n'
+                '      printf "%s\\n" "port 2222" "maxsessions 0" "forcecommand /usr/sbin/nologin"\n'
+                '      printf "%s\\n" "permitopen $TEST_PERMITOPEN"\n'
+                '      exit 0\n'
+                '    fi\n'
                 '    printf "%s\\n" "permitrootlogin $TEST_ROOT" '
-                '"passwordauthentication no" "kbdinteractiveauthentication no" "pubkeyauthentication yes" ;;\n'
+                '"passwordauthentication no" "kbdinteractiveauthentication no" "pubkeyauthentication yes" '
+                '"maxauthtries $TEST_MAX_TRIES" "x11forwarding $TEST_X11" ;;\n'
                 '  tailscale:debug) printf \'"ShieldsUp": %s\\n\' "$TEST_SHIELDS" ;;\n'
                 '  nft:list) echo \'iifname "tailscale0" counter packets 0 bytes 0 drop\' ;;\n'
                 '  fail2ban-client:status) test "$TEST_JAIL" = up ;;\n'
@@ -159,7 +176,9 @@ class PrivateSSHPolicyTests(unittest.TestCase):
                 ["bash", "-c", command], text=True, capture_output=True, check=True, timeout=10,
                 env={**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
                      "SSH_CONNECTION": "192.0.2.1 12345 192.0.2.2 22",
-                     "TEST_ROOT": root, "TEST_SHIELDS": shields, "TEST_JAIL": jail},
+                     "TEST_ROOT": root, "TEST_SHIELDS": shields, "TEST_JAIL": jail,
+                     "TEST_MAX_TRIES": str(max_tries), "TEST_X11": x11,
+                     "TEST_PERMITOPEN": permitopen},
             )
             return result.stdout.splitlines()
 
@@ -174,6 +193,18 @@ class PrivateSSHPolicyTests(unittest.TestCase):
             "FAIL effective SSH authentication", "FAIL effective SSH authentication",
             "FAIL tailnet ingress guard", "FAIL Fail2ban sshd jail",
         ])
+
+    def test_policy_detects_authentication_limit_and_x11_drift(self):
+        for drift in ({"max_tries": 6}, {"x11": "yes"}):
+            with self.subTest(drift=drift):
+                self.assertEqual(self.check_policy(**drift)[:2], [
+                    "FAIL effective SSH authentication", "FAIL effective SSH authentication",
+                ])
+
+    def test_forwarding_backup_requires_a_specific_target(self):
+        self.assertEqual(self.check_policy(backup=True)[-1], "OK forwarding-only SSH backup policy")
+        self.assertEqual(self.check_policy(backup=True, permitopen="any")[-1],
+                         "FAIL forwarding-only SSH backup policy")
 
 
 if __name__ == "__main__":

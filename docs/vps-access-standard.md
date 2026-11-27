@@ -10,6 +10,9 @@
 - Effective sshd policy disables direct root login, password authentication
   and keyboard-interactive authentication. Verify the full configuration
   and any user or listener overrides before reloading SSH.
+- Disable X11 forwarding and limit SSH authentication to three attempts per
+  connection after checking workflow dependencies and confirming that the
+  operator and automation clients use their intended keys.
 - Limit the private network to the approved administrative devices and ports.
   On a tailnet with broad grants, enforce the host-side ingress policy before
   opening Tailscale ingress. Verify its ordering at boot and before Docker
@@ -39,9 +42,20 @@ existing hosts.
 
 | Host | Deployment status | Remaining acceptance |
 |---|---|---|
-| Hermes | Tailscale private SSH is deployed. The host firewall allows the operator Mac to reach OpenSSH and loads before Tailscale. Direct root SSH is disabled and the read-only health gate checks for configuration drift. The public SSH path serves as recovery during migration. | Attribute remaining WAN SSH clients, verify independent provider recovery and a second client network, then close WAN SSH. Test another tailnet device and the next approved reboot. |
-| Hetzner | Main SSH is source-allowlisted. Recovery SSH and Channel M have separate routing-owned dependencies. Channel A uses the public HTTPS edge. | Verify operator and router routes with their owners before moving SSH. Exercise the Channel A client and Channel M reconnect after the cutover. |
+| Hermes | Administrative SSH is private over Tailscale. The host firewall allows the operator Mac to reach OpenSSH and blocks new WAN SSH connections. Direct root SSH and X11 forwarding are disabled. SSH allows three authentication attempts per connection. Provider console recovery and denial from another tailnet device were verified. A second Mac network and the reboot checks passed. Hostkey InvAPI does not expose a cloud firewall rule editor. | If public IPv6 is provisioned, verify WAN SSH denial from an external IPv6 client. |
+| Hetzner | Main WAN SSH is source-allowlisted. Direct root SSH is disabled. The operator Mac reached private SSH with sudo before and after reboot, and a second tailnet peer was denied. The operator confirmed Linux console access at the provider. The forwarding-only router backup passed a direct end-to-end session. The Channel M tunnel reconnected and MAX reported its expected egress. | Test Channel A from the work client. Finish assigning WAN SSH sources to their consumers before narrowing host and provider rules. |
 
 The [port map](ports.md) records the intended watchdog source restriction.
-Hetzner can connect to the Hermes watchdog receiver. An independent negative
-test is required to confirm its effective external scope.
+The Maxgram project (`maxtg_bridge`) owns the signed push receiver on Hermes
+and the Hetzner push timer. Its observer also initiates a separate read-only
+SSH check from Hermes to Hetzner. Preserve that route and the operator's
+observer deployment entrypoint when migrating SSH. PraefectusAI owns the
+separate VPS-to-VPS reachability watchdog. A dedicated Hermes firewall rule
+limits the public Maxgram receiver to the approved Hetzner sender before
+Docker DNAT. The sender reached the receiver after installation and a scheduled
+push succeeded. A public probe from the operator Mac reached the control
+endpoint, received no watchdog response and incremented the receiver firewall
+drop counter. The `99-verify` playbook checks the live rule order, the sender
+scope against Vault and the service that loads these rules before Docker.
+
+Hostkey documents its [InvAPI firewall scope](https://hostkey.com/documentation/faq/network_settings/).

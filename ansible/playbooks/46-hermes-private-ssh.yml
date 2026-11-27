@@ -1,0 +1,138 @@
+---
+- name: Restrict Hermes administrative SSH to its private route
+  hosts: vps-hostkey-hermes
+  gather_facts: false
+  become: true
+  vars:
+    wan_ssh_rules_path: /etc/praefectus-wan-ssh.nft
+    wan_ssh_guard_service: praefectus-wan-ssh.service
+    wan_ssh_rollback_service: praefectus-wan-ssh-rollback
+  tasks:
+    - name: Require the private route and acknowledge migrated SSH consumers
+      ansible.builtin.assert:
+        that:
+          - vps_ssh_route == 'private'
+          - ansible_check_mode or (hermes_wan_ssh_ready | default(false) | bool)
+        fail_msg: Use the private route and confirm all public SSH consumers have migrated before apply.
+
+    - name: Validate the private route and the active out-of-band recovery shell
+      ansible.builtin.raw: |
+        set -- $SSH_CONNECTION
+        test "$3" = {{ ansible_host | quote }} &&
+          sudo -n true &&
+          who | awk '$1=="root" && $2 ~ /^tty/ {ok=1} END{exit !ok}'
+      become: false
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Resolve public interfaces and construct the ingress rule
+      ansible.builtin.raw: |
+        python3 - <<'PY'
+        import ipaddress
+        import json
+        import re
+        import subprocess
+
+        def ip(*args):
+            return json.loads(subprocess.check_output(["/usr/sbin/ip", "-j", *args], text=True))
+
+        names = {
+            route["dev"]
+            for family in ("-4", "-6")
+            for route in ip(family, "route", "show", "default")
+            if "dev" in route
+        }
+        for link in ip("address", "show", "scope", "global"):
+            if any(addr.get("local") and ipaddress.ip_address(addr["local"]).is_global
+                   for addr in link.get("addr_info", [])):
+                names.add(link["ifname"])
+        names.difference_update({"lo", "tailscale0"})
+        if not names or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in names):
+            raise SystemExit("No verified WAN interface")
+        print(", ".join(json.dumps(name) for name in sorted(names)))
+        PY
+      register: wan_ssh_interfaces
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Render the dedicated WAN SSH ruleset
+      ansible.builtin.set_fact:
+        wan_ssh_rules: |
+          add table inet praefectus_wan_ssh
+          flush table inet praefectus_wan_ssh
+          table inet praefectus_wan_ssh {
+              chain ingress {
+                  type filter hook input priority -150; policy accept;
+                  iifname { {{ wan_ssh_interfaces.stdout | trim }} } tcp dport {{ ansible_port | int }} ct state established,related counter accept
+                  iifname { {{ wan_ssh_interfaces.stdout | trim }} } tcp dport {{ ansible_port | int }} counter drop
+              }
+          }
+      no_log: true
+
+    - name: Validate the nftables transaction without applying it
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, -c, -f, '-']
+        stdin: "{{ wan_ssh_rules }}"
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    - name: Install the validated rules
+      ansible.builtin.copy:
+        dest: "{{ wan_ssh_rules_path }}"
+        content: "{{ wan_ssh_rules }}"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: /usr/sbin/nft -c -f %s
+      no_log: true
+
+    - name: Install the dedicated loader
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ wan_ssh_guard_service }}"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=PraefectusAI WAN SSH firewall
+          Before=ssh.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f {{ wan_ssh_rules_path }}
+          ExecReload=/usr/sbin/nft -f {{ wan_ssh_rules_path }}
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Arm rollback before loading the WAN SSH firewall
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --collect
+          - --on-active=5min
+          - "--unit={{ wan_ssh_rollback_service }}"
+          - /bin/sh
+          - -c
+          - >-
+            systemctl disable --now {{ wan_ssh_guard_service | quote }} || true;
+            /usr/sbin/nft delete table inet praefectus_wan_ssh
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Confirm the rollback timer is active
+      ansible.builtin.command: "systemctl is-active --quiet {{ wan_ssh_rollback_service }}.timer"
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Load the firewall while rollback is armed
+      ansible.builtin.systemd_service:
+        name: "{{ wan_ssh_guard_service }}"
+        daemon_reload: true
+        enabled: true
+        state: reloaded
+      when: not ansible_check_mode
