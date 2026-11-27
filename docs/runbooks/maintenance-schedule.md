@@ -81,6 +81,14 @@ For a single VPS, add `--limit <inventory-host>` to both playbook commands and
 to `./verify.sh`. If the operator does not name a host in a multi-VPS inventory,
 check all hosts or ask for the intended target before mutating only one.
 
+## Security audit cadence
+
+Review SSH authentication, Fail2ban and exposure weekly. Review access,
+patch status and application entrypoints monthly. Exercise recovery and
+verify public exceptions quarterly. The operator owns each review and records
+results privately. Repeat the relevant checks after changes to SSH, routing
+or Docker publishing. See the [security audit runbook](security-audit.md).
+
 ---
 
 ## Monthly — manual

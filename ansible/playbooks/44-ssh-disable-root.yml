@@ -1,0 +1,84 @@
+---
+- name: Disable direct root SSH on a VPS with verified private access
+  hosts: vps
+  gather_facts: false
+  become: true
+  vars:
+    ssh_root_policy: /etc/ssh/sshd_config.d/00-00-praefectus-root.conf
+  tasks:
+    - name: Require one VPS and the private route
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - vps_ssh_route == 'private'
+          - ansible_user != 'root'
+        fail_msg: Use a non-root account with VPS_SSH_ROUTE=private and limit this play to one VPS.
+
+    - name: Verify the connection endpoint before editing SSH
+      ansible.builtin.raw: |
+        set -- $SSH_CONNECTION
+        test "$3" = {{ ansible_host | quote }} && sudo -n true
+      check_mode: false
+      changed_when: false
+      no_log: true
+      become: false
+
+    - name: Install and validate the root policy before reload
+      block:
+        - name: Install the SSH configuration fragment
+          ansible.builtin.copy:
+            dest: "{{ ssh_root_policy }}"
+            content: |
+              PermitRootLogin no
+            owner: root
+            group: root
+            mode: '0644'
+            backup: true
+            validate: /usr/sbin/sshd -t -f %s
+          register: ssh_root_file
+
+        - name: Validate the assembled configuration and effective authentication
+          ansible.builtin.raw: |
+            set -- $SSH_CONNECTION
+            sudo -n /usr/sbin/sshd -t || exit 1
+            for account in root {{ ansible_user | quote }}; do
+              effective=$(sudo -n /usr/sbin/sshd -T -C "user=$account,host=$1,addr=$1,laddr=$3,lport=$4") || exit 1
+              printf '%s\n' "$effective" | grep -Fxq 'permitrootlogin no' || exit 1
+              printf '%s\n' "$effective" | grep -Fxq 'passwordauthentication no' || exit 1
+              printf '%s\n' "$effective" | grep -Fxq 'kbdinteractiveauthentication no' || exit 1
+              printf '%s\n' "$effective" | grep -Fxq 'pubkeyauthentication yes' || exit 1
+            done
+          changed_when: false
+          become: false
+          no_log: true
+          when: not ansible_check_mode
+
+        - name: Reload SSH
+          ansible.builtin.systemd_service:
+            name: ssh.service
+            state: reloaded
+          when: ssh_root_file.changed and not ansible_check_mode
+      rescue:
+        - name: Restore the backed-up fragment
+          ansible.builtin.copy:
+            src: "{{ ssh_root_file.backup_file }}"
+            dest: "{{ ssh_root_policy }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: '0644'
+          when:
+            - ssh_root_file.changed | default(false)
+            - ssh_root_file.backup_file is defined
+
+        - name: Remove the new fragment when no previous file existed
+          ansible.builtin.file:
+            path: "{{ ssh_root_policy }}"
+            state: absent
+          when:
+            - ssh_root_file.changed | default(false)
+            - ssh_root_file.backup_file is not defined
+
+        - name: Report the failed validation or reload
+          ansible.builtin.fail:
+            msg: SSH policy rollout failed. The previous configuration fragment was restored.

@@ -250,10 +250,50 @@
       check_mode: false
       failed_when: false
 
+    - name: "verify | private administration policy"
+      ansible.builtin.raw: |
+        set -- $SSH_CONNECTION
+        operator=$(id -un)
+        if sudo -n /usr/sbin/sshd -t; then
+          for account in root "$operator"; do
+            effective=$(sudo -n /usr/sbin/sshd -T -C "user=$account,host=$1,addr=$1,laddr=$3,lport=$4") || effective=
+            if printf '%s\n' "$effective" | grep -Fxq 'permitrootlogin no' &&
+               printf '%s\n' "$effective" | grep -Fxq 'passwordauthentication no' &&
+               printf '%s\n' "$effective" | grep -Fxq 'kbdinteractiveauthentication no' &&
+               printf '%s\n' "$effective" | grep -Fxq 'pubkeyauthentication yes'; then
+              echo 'OK effective SSH authentication'
+            else
+              echo 'FAIL effective SSH authentication'
+            fi
+          done
+        else
+          echo 'FAIL SSH configuration syntax'
+        fi
+        if systemctl is-active --quiet tailscaled.service &&
+           systemctl is-active --quiet praefectus-tailnet-ssh.service &&
+           systemctl is-enabled --quiet praefectus-tailnet-ssh.service &&
+           systemctl show tailscaled.service -p Requires --value | grep -qw praefectus-tailnet-ssh.service &&
+           sudo -n tailscale debug prefs | grep -Eq '"ShieldsUp":[[:space:]]*false' &&
+           sudo -n nft list chain inet praefectus_tailnet ingress | grep -Eq 'iifname "tailscale0" counter.* drop'; then
+          echo 'OK tailnet ingress guard'
+        else
+          echo 'FAIL tailnet ingress guard'
+        fi
+        if sudo -n fail2ban-client status sshd >/dev/null 2>&1; then
+          echo 'OK Fail2ban sshd jail'
+        else
+          echo 'FAIL Fail2ban sshd jail'
+        fi
+      register: vfy_private_ssh_raw
+      changed_when: false
+      check_mode: false
+      when: private_admin_ssh_policy | default(false) | bool
+
     - name: "verify | set host guardrail facts"
       ansible.builtin.set_fact:
         vfy_host_files_failed: "{{ 'MISSING ' in (vfy_host_files_raw.stdout | default('')) }}"
         vfy_systemd_timers_failed: "{{ 'FAIL ' in (vfy_systemd_timers_raw.stdout | default('')) }}"
+        vfy_private_ssh_failed: "{{ 'FAIL ' in (vfy_private_ssh_raw.stdout | default('')) }}"
         vfy_restricted_listeners_failed: >-
           {{ 'MISSING ' in (vfy_restricted_listeners_raw.stdout | default(''))
              or 'UNSAFE ' in (vfy_restricted_listeners_raw.stdout | default(''))
@@ -286,6 +326,7 @@
           - "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
           - "Restricted TCP listeners:"
           - "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
+          - "Private SSH policy: {{ vfy_private_ssh_raw.stdout_lines | default([]) }}"
           - "============================================================"
 
     # ---- REPORTS (before fail tasks, so report is always written) ----
@@ -298,6 +339,7 @@
                         or 'active' not in (vfy_docker_raw.stdout | default(''))
                         or vfy_host_files_failed | bool
                         or vfy_systemd_timers_failed | bool
+                         or vfy_private_ssh_failed | bool
                         or vfy_restricted_listeners_failed | bool)
              else 'warn' if (vfy_disk_pct | int >= (vault_disk_warn_pct | default(80)) | int
                              or vfy_mem_mb | int < (vault_mem_warn_mb | default(500)) | int
@@ -319,6 +361,7 @@
           host_files: "{{ vfy_host_files_raw.stdout_lines | default([]) }}"
           systemd_timers: "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
           restricted_tcp_listeners: "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
+          private_ssh_policy: "{{ vfy_private_ssh_raw.stdout_lines | default([]) }}"
 
     - name: "verify | ensure health report dir"
       ansible.builtin.file:
@@ -397,9 +440,17 @@
           ```
           {{ vfy_restricted_listeners_raw.stdout | trim | default('n/a') }}
           ```
+          ## Private SSH policy
+
+          {{ vfy_private_ssh_raw.stdout_lines | default([]) | join('\n') }}
       delegate_to: localhost
       become: false
       check_mode: false
+
+    - name: "verify | fail if private SSH policy drifted"
+      ansible.builtin.fail:
+        msg: "CRITICAL: private SSH policy failed. See the private SSH checks in the health report."
+      when: vfy_private_ssh_failed | bool
 
     - name: "verify | fail if disk critical"
       ansible.builtin.fail:

@@ -32,6 +32,8 @@ jobs:
         run: |
           cd ansible
           ansible-playbook --syntax-check playbooks/*.yml
+      - name: Monitoring and SSH route regression tests
+        run: python -m unittest discover -s tests -v
       - name: Software maintenance safety fixtures
         run: |
           python3 modules/software-maintenance/tests/test-runtime-packages.py

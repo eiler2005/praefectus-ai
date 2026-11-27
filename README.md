@@ -332,6 +332,19 @@ PraefectusAI is single-operator by design. The threat model assumes a trusted co
 
 See [`SECURITY.md`](SECURITY.md) for the full threat-model table, mitigations, and recovery scenarios.
 
+### VPS bot traffic, incident response and regular review
+
+Internet-facing VPS hosts receive automated SSH probes, common-account login
+attempts and requests for exposed application endpoints. Investigate unexplained
+successful logins, new SSH keys and unexpected service exposure promptly. The
+access standard covers key-only SSH over a private network, verified server
+keys and tested recovery access.
+
+Use the [access standard](docs/vps-access-standard.md) when onboarding a VPS,
+the [incident runbook](docs/runbooks/security-incident.md) when a compromise
+is suspected and the [scheduled security review](docs/runbooks/security-audit.md)
+to track drift and suspicious activity as part of maintenance.
+
 ---
 
 ## Documentation Index

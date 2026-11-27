@@ -8,13 +8,124 @@ Connection timed out during banner exchange
 
 This is a backup route to the same VPS `sshd`, reached through an operator-controlled bastion (typically a home router or a separately-administered jump host). It does not bypass host SSH policy, keys, or `AllowUsers` — it only changes the network path.
 
+## Move operator SSH to a private network
+
+Run the SSH routing regressions locally before changing the live endpoint.
+
+```bash
+python3 -m unittest discover -s tests -p 'test_ssh_route.py' -v
+```
+
+Start with Hermes, where the default SSH endpoint is reachable from the
+internet. Enrol the operator's Mac and the VPS in the chosen Tailscale network
+or WireGuard tunnel. Keep the existing OpenSSH account, key and port. For
+Tailscale, grant only the operator device or identity access to the VPS SSH
+port. Use regular OpenSSH over the tailnet, with the separate Tailscale SSH
+server disabled. Keep the operator and infrastructure access policy independent
+of the public IP of the operator's current network.
+
+For the Ubuntu pilot, preview the signed stable Tailscale repository setup
+from the `ansible` directory. Review the preview before approving installation.
+The first-run preview checks repository setup. Package installation and
+service activation take place on apply.
+
+```bash
+ansible-playbook playbooks/41-tailscale-install.yml --limit vps-hostkey-hermes --check --diff
+```
+
+After installation, start interactive enrollment from the trusted SSH session.
+
+```bash
+sudo tailscale up --accept-dns=false --accept-routes=false --ssh=false --shields-up=true
+```
+
+Complete the login in the operator's browser and keep the login link private.
+Shields Up blocks new incoming tailnet connections during setup. Review the
+network policy for the VPS and verify its SSH port is allowed only from
+authorized devices before disabling Shields Up. A narrow grant cannot override
+another grant that already allows all sources and ports to the VPS.
+The enrollment options retain the host's existing resolver and route policy
+and use the existing OpenSSH service for administration.
+
+If the tailnet still has an all-devices rule, the Hermes pilot uses a dedicated
+nftables policy on the VPS. The policy permits new IPv4 connections from the
+selected Mac to the VPS SSH port. It drops other new packets on `tailscale0`
+before destination NAT. The firewall service loads the policy before
+`tailscaled` starts.
+
+From the `ansible` directory, set `TAILNET_MAC_LABEL` to the authorized Mac's
+Tailscale DNS label and preview the installation.
+
+```bash
+ansible-playbook playbooks/43-tailnet-ssh-guard.yml --limit vps-hostkey-hermes \
+  -e "tailnet_ssh_mac=$TAILNET_MAC_LABEL" --check --diff
+```
+
+After approval, apply with the same target and label. Confirm the rules are
+loaded and the loader is enabled before running `sudo tailscale set
+--shields-up=false`. Test SSH and sudo over the private route. If that check
+fails, re-enable Shields Up from the existing public SSH session. Re-run the
+guard with the new device label if replacing the authorized Mac.
+
+Verify that a connection to another listening TCP port through the private
+address times out and the drop counter in
+`sudo nft list chain inet praefectus_tailnet ingress` increases. From a
+different tailnet device, probe the SSH port and expect the same result. Repeat
+the private SSH check after the next approved reboot to exercise the systemd
+dependency.
+
+1. Keep a working SSH session open and confirm access to the provider console.
+   Permit the SSH port on the private interface and populate `ssh_private_host`
+   for the target in the encrypted Vault. Keep `ssh_host` for the existing
+   endpoint and for consumers that use it for public HTTPS health checks. Verify
+   the server host key via the existing trusted connection or provider console
+   and register it in `known_hosts` for the private destination.
+2. Open a fresh private SSH session from the Mac and test `sudo`. Repeat the
+   test from a second network, such as a mobile hotspot, and run the health
+   gate over the private route.
+
+   ```bash
+   VPS_SSH_ROUTE=private ./ansible/scripts/ssh-vps.sh --host vps-hostkey-hermes
+   sudo -v
+   ```
+
+   ```bash
+   VPS_SSH_ROUTE=private ./verify.sh --limit vps-hostkey-hermes
+   ```
+
+   The route selection also applies to Ansible and to commands that call
+   `ssh-vps.sh`. It requires the private endpoint in Vault and a trusted host key.
+   After confirming recovery access, preview the direct root restriction with
+   `VPS_SSH_ROUTE=private ansible-playbook playbooks/44-ssh-disable-root.yml
+   --limit <inventory-host> --check --diff` from the `ansible` directory.
+   Review and apply on one host, then verify a fresh private session and sudo.
+   Set `private_admin_ssh_policy: true` in inventory on hosts with the
+   Tailscale firewall and root restrictions deployed so the health gate checks
+   effective SSH authentication, the ingress guard and the Fail2ban SSH jail.
+3. Inventory inbound SSH clients, including scheduled jobs and deployments.
+   Before changing Hetzner, coordinate the separate recovery SSH listener and
+   the router-owned Channel M reverse tunnel with `router_configuration`.
+   Test that the tunnel still re-establishes and the watchdog still works on
+   the chosen routes. Retain the provider console as an independent recovery
+   path.
+4. Once these checks pass, remove the corresponding external SSH allows for
+   IPv4 and IPv6 at the host and provider firewalls. Verify from outside the
+   private network that the public SSH listeners targeted by the change are
+   unreachable. Repeat the private SSH and health checks. If access regresses,
+   restore the previous allow rules from the held session or provider console.
+
+Review HTTPS and other intentional public services separately using the
+[port map](../ports.md) and [ownership matrix](../ownership-matrix.md).
+An SSH cutover does not require removing public app or ACME endpoints. Private
+admin surfaces can be migrated with their application owners.
+
 ## When to use
 
 - Direct `./ansible/scripts/ssh-vps.sh 'true'` fails before authentication.
 - `nc -vz <vps_host> 22` succeeds, but SSH never returns the remote banner.
 - The bastion is reachable from the current operator network.
 
-Do not use this for normal maintenance. Prefer the direct vault-backed SSH path.
+For normal maintenance, use the private SSH path where enrolled, or the existing vault-backed SSH path during migration.
 
 ## Recovery ladder
 

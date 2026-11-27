@@ -1,5 +1,12 @@
 # Security
 
+The [VPS administrative access standard](docs/vps-access-standard.md) defines
+the SSH baseline, cutover checks and current host rollout status.
+
+Use the [scheduled security review](docs/runbooks/security-audit.md) to
+review SSH activity and exposure. Follow the [incident runbook](docs/runbooks/security-incident.md)
+when you find evidence of unauthorized access.
+
 PraefectusAI is a single-operator framework for managing one or a small number of VPS hosts. The security model focuses on keeping production secrets out of git, limiting mutation paths into the host, and making recovery explicit and rehearsable.
 
 ## Protected Assets

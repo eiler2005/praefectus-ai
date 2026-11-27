@@ -1,0 +1,143 @@
+---
+- name: Restrict Tailscale ingress to operator SSH
+  hosts: vps
+  gather_facts: false
+  become: true
+  vars:
+    guard_rules_path: /etc/praefectus-tailnet-ssh.nft
+    guard_service: praefectus-tailnet-ssh.service
+    guard_rules: |
+      add table inet praefectus_tailnet
+      flush table inet praefectus_tailnet
+      table inet praefectus_tailnet {
+          chain ingress {
+              type filter hook prerouting priority -150; policy accept;
+              iifname "tailscale0" ct state established,related counter accept
+              iifname "tailscale0" ip saddr {{ guard_mac_ip }} ip daddr {{ guard_host_ip }} tcp dport {{ ansible_port | int }} counter accept
+              iifname "tailscale0" counter drop
+          }
+      }
+  tasks:
+    - name: Require one VPS and an explicit Mac label
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - (tailnet_ssh_mac | default('')) is match('^[a-z0-9][a-z0-9-]*$')
+        fail_msg: Select one VPS with --limit and pass its authorized Mac's Tailscale DNS label.
+
+    - name: Read the local Tailscale device map
+      ansible.builtin.command: tailscale status --json
+      register: guard_tailnet
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Resolve the authorized Mac and server addresses
+      ansible.builtin.set_fact:
+        guard_peers: >-
+          {{ (guard_tailnet.stdout | from_json).Peer.values()
+             | selectattr('OS', 'equalto', 'macOS')
+             | selectattr('DNSName', 'match', '^' ~ (tailnet_ssh_mac | regex_escape) ~ '[.]')
+             | list }}
+        guard_host_ip: >-
+          {{ (guard_tailnet.stdout | from_json).TailscaleIPs
+             | select('match', '^[0-9.]+$') | first | default('') }}
+      no_log: true
+
+    - name: Confirm Tailscale and the device selection
+      ansible.builtin.assert:
+        that:
+          - (guard_tailnet.stdout | from_json).BackendState == 'Running'
+          - guard_host_ip | length > 0
+          - guard_peers | length == 1
+          - ansible_port | int > 0
+          - ansible_port | int <= 65535
+        fail_msg: The selected Mac or the VPS IPv4 and SSH port could not be verified.
+
+    - name: Extract the authorized Mac IPv4
+      ansible.builtin.set_fact:
+        guard_mac_ip: "{{ guard_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | first | default('') }}"
+      no_log: true
+
+    - name: Validate the scoped rules without applying them
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, -c, -f, '-']
+        stdin: "{{ guard_rules }}"
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    - name: Install validated rules
+      ansible.builtin.copy:
+        content: "{{ guard_rules }}"
+        dest: "{{ guard_rules_path }}"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: /usr/sbin/nft -c -f %s
+      register: guard_rules_file
+      diff: false
+      no_log: true
+
+    - name: Install the dedicated rules loader service
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ guard_service }}"
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=PraefectusAI firewall for incoming Tailscale traffic
+          Before=tailscaled.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/nft -f {{ guard_rules_path }}
+          ExecReload=/usr/sbin/nft -f {{ guard_rules_path }}
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Create the Tailscale service override directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/tailscaled.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Require the firewall at Tailscale startup
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/tailscaled.service.d/70-praefectus-tailnet-ssh.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Requires={{ guard_service }}
+          After={{ guard_service }}
+      when: not ansible_check_mode
+
+    - name: Enable and load the scoped firewall
+      ansible.builtin.systemd_service:
+        name: "{{ guard_service }}"
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'reloaded' if guard_rules_file.changed else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Read the active ingress chain
+      ansible.builtin.command: /usr/sbin/nft list chain inet praefectus_tailnet ingress
+      register: guard_active
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Confirm the active ingress policy
+      ansible.builtin.assert:
+        that:
+          - "'hook prerouting priority mangle' in guard_active.stdout or 'hook prerouting priority -150' in guard_active.stdout"
+          - "'ip saddr ' ~ guard_mac_ip ~ ' ip daddr ' ~ guard_host_ip ~ ' tcp dport ' ~ (ansible_port | string) in guard_active.stdout"
+          - guard_active.stdout is search('iifname "tailscale0" counter[^\n]* drop')
+      when: not ansible_check_mode

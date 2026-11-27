@@ -1,0 +1,63 @@
+---
+- name: Install Tailscale on one VPS
+  hosts: vps
+  gather_facts: false
+  become: true
+  vars:
+    tailscale_keyring: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    tailscale_repo: https://pkgs.tailscale.com/stable/ubuntu
+  tasks:
+    - name: Require a single target
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+        fail_msg: Select exactly one VPS with --limit.
+
+    - name: Read the target distribution
+      ansible.builtin.setup:
+        gather_subset:
+          - '!all'
+          - distribution
+        filter: ansible_distribution*
+
+    - name: Check the supported Ubuntu release
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_release in ['jammy', 'noble']
+
+    - name: Install the stable repository signing key
+      ansible.builtin.get_url:
+        url: "{{ tailscale_repo }}/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+        dest: "{{ tailscale_keyring }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Configure the stable repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [signed-by={{ tailscale_keyring }}] {{ tailscale_repo }}
+          {{ ansible_facts.distribution_release }} main
+        filename: tailscale
+        install_python_apt: false
+        update_cache: false
+
+    - name: Explain first-install preview
+      ansible.builtin.debug:
+        msg: Package installation follows the repository setup during apply.
+      when: ansible_check_mode
+
+    - name: Install Tailscale from the stable repository
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: true
+        fail_on_autoremove: true
+      when: not ansible_check_mode
+
+    - name: Enable the Tailscale daemon
+      ansible.builtin.systemd_service:
+        name: tailscaled.service
+        enabled: true
+        state: started
+      when: not ansible_check_mode

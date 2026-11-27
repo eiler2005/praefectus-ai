@@ -125,3 +125,10 @@ ansible-playbook playbooks/40-security.yml --limit vps-example
 ```
 
 Never run fleet-wide mutating playbooks casually. Use `--limit <host>` for onboarding and host-specific rollout.
+
+Before accepting the VPS for regular operation, complete the
+[administrative access standard](../vps-access-standard.md). Verify operator
+SSH and sudo over the private route, pin the server key, validate the effective
+root and password restrictions, and confirm the independent recovery route.
+Register the host's application and automation dependencies before closing
+public SSH access.

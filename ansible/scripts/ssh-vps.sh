@@ -6,6 +6,7 @@
 # Examples:
 #   ./ansible/scripts/ssh-vps.sh
 #   ./ansible/scripts/ssh-vps.sh --host vps-hostkey-hermes
+#   VPS_SSH_ROUTE=private ./ansible/scripts/ssh-vps.sh --host vps-hostkey-hermes
 #   ./ansible/scripts/ssh-vps.sh 'df -h /'
 #   ./ansible/scripts/ssh-vps.sh --print-host    # print host only (for embedding)
 
@@ -15,6 +16,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANSIBLE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VAULT_FILE="${ANSIBLE_DIR}/group_vars/all/vault.yml"
 HOST_ALIAS="${VPS_TARGET:-vps-hetzner-prod}"
+HOST_FIELD=ssh_host
+
+case "${VPS_SSH_ROUTE:-default}" in
+  default) ;;
+  private) HOST_FIELD=ssh_private_host ;;
+  *) echo "ERROR: VPS_SSH_ROUTE must be default or private" >&2; exit 2 ;;
+esac
 
 if [[ "${1:-}" == "--host" ]]; then
   HOST_ALIAS="${2:?usage: ssh-vps.sh [--host <inventory-host>] [--print-host|command...]}"
@@ -26,7 +34,10 @@ if [[ ! -f "${VAULT_FILE}" ]]; then
   exit 2
 fi
 
-VPS_HOST=$("${SCRIPT_DIR}/vault-get.sh" --host "${HOST_ALIAS}" ssh_host)
+if ! VPS_HOST=$("${SCRIPT_DIR}/vault-get.sh" --host "${HOST_ALIAS}" "${HOST_FIELD}"); then
+  echo "ERROR: could not load ${HOST_FIELD} for ${HOST_ALIAS} from vault" >&2
+  exit 2
+fi
 VPS_USER=$("${SCRIPT_DIR}/vault-get.sh" --host "${HOST_ALIAS}" ssh_user)
 VPS_PORT=$("${SCRIPT_DIR}/vault-get.sh" --host "${HOST_ALIAS}" ssh_port)
 VPS_KEY=$("${SCRIPT_DIR}/vault-get.sh" --host "${HOST_ALIAS}" ssh_key)
@@ -42,6 +53,9 @@ if [[ "${1:-}" == "--print-host" ]]; then
 fi
 
 SSH_OPTS=(-p "${VPS_PORT:-22}" -o ConnectTimeout=10 -o ServerAliveInterval=15)
+if [[ "${HOST_FIELD}" == ssh_private_host ]]; then
+  SSH_OPTS+=(-o StrictHostKeyChecking=yes)
+fi
 if [[ -n "${VPS_KEY}" ]]; then
   VPS_KEY="${VPS_KEY/#\~/${HOME}}"
   if [[ -f "${VPS_KEY}" ]]; then
