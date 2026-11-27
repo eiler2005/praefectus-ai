@@ -30,7 +30,11 @@ jobs:
         run: pip install ansible
       - name: Syntax check
         run: |
-          cd ansible
+          cp -R ansible "$RUNNER_TEMP/ansible-syntax"
+          cd "$RUNNER_TEMP/ansible-syntax"
+          printf '%s\n' '---' '{}' > group_vars/all/vault.yml
+          printf '%s\n' 'syntax-test-fixture' > "$RUNNER_TEMP/syntax-vault-pass"
+          export ANSIBLE_VAULT_PASSWORD_FILE="$RUNNER_TEMP/syntax-vault-pass"
           ansible-playbook --syntax-check playbooks/*.yml
       - name: Monitoring and SSH route regression tests
         run: python -m unittest discover -s tests -v
