@@ -23,6 +23,7 @@ all:
               private_admin_ssh_no_x11: true
               private_admin_ssh_max_auth_tries: 3
               private_admin_forwarding_backup: true
+              private_admin_wan_ssh_service_only: true
               backup_enabled: true
               expected_app_dirs:
                 - /opt/maxtg-bridge

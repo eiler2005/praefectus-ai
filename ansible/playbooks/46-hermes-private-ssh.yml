@@ -1,26 +1,33 @@
 ---
-- name: Restrict Hermes administrative SSH to its private route
-  hosts: vps-hostkey-hermes
+- name: Restrict WAN ingress to the administrative SSH listener
+  hosts: "{{ wan_ssh_target | default('vps-hostkey-hermes') }}"
   gather_facts: false
   become: true
+  vars_files:
+    - ../group_vars/all/vault.yml
   vars:
     wan_ssh_rules_path: /etc/praefectus-wan-ssh.nft
     wan_ssh_guard_service: praefectus-wan-ssh.service
     wan_ssh_rollback_service: praefectus-wan-ssh-rollback
   tasks:
-    - name: Require the private route and acknowledge migrated SSH consumers
+    - name: Require one reference VPS and a verified private route
       ansible.builtin.assert:
         that:
+          - ansible_play_hosts_all | length == 1
+          - inventory_hostname in ['vps-hostkey-hermes', 'vps-hetzner-prod']
           - vps_ssh_route == 'private'
-          - ansible_check_mode or (hermes_wan_ssh_ready | default(false) | bool)
-        fail_msg: Use the private route and confirm all public SSH consumers have migrated before apply.
+          - ansible_check_mode or (wan_ssh_ready | default(hermes_wan_ssh_ready | default(false)) | bool)
+        fail_msg: Use the private route and verify all public SSH dependencies before apply.
 
     - name: Validate the private route and the active out-of-band recovery shell
       ansible.builtin.raw: |
         set -- $SSH_CONNECTION
-        test "$3" = {{ ansible_host | quote }} &&
-          sudo -n true &&
-          who | awk '$1=="root" && $2 ~ /^tty/ {ok=1} END{exit !ok}'
+        test "$3" = {{ ansible_host | quote }} && sudo -n true || exit 1
+        {% if inventory_hostname == 'vps-hostkey-hermes' %}
+        who | awk '$1=="root" && $2 ~ /^tty/ {ok=1} END{exit !ok}'
+        {% else %}
+        systemctl is-active --quiet ghostroute-management-backup-ssh.service
+        {% endif %}
       become: false
       changed_when: false
       check_mode: false
@@ -57,6 +64,27 @@
       check_mode: false
       no_log: true
 
+    - name: Validate Hetzner service sources before rendering the firewall
+      ansible.builtin.raw: |
+        python3 - {{ vault_hetzner_wan_ssh_service_sources | default({}) | to_json | quote }} <<'PY'
+        import ipaddress
+        import json
+        import sys
+
+        sources = json.loads(sys.argv[1])
+        if not isinstance(sources, dict) or set(sources) != {'channel_m', 'observer'}:
+            raise SystemExit('Both named SSH service sources are required')
+        addresses = [ipaddress.IPv4Address(value) for value in sources.values()]
+        if len(set(addresses)) != 2 or not all(addr.is_global for addr in addresses):
+            raise SystemExit('Expected two distinct public IPv4 addresses')
+        print(', '.join(str(addr) for addr in sorted(addresses)))
+        PY
+      register: wan_ssh_service_sources
+      changed_when: false
+      check_mode: false
+      no_log: true
+      when: inventory_hostname == 'vps-hetzner-prod'
+
     - name: Render the dedicated WAN SSH ruleset
       ansible.builtin.set_fact:
         wan_ssh_rules: |
@@ -66,6 +94,9 @@
               chain ingress {
                   type filter hook input priority -150; policy accept;
                   iifname { {{ wan_ssh_interfaces.stdout | trim }} } tcp dport {{ ansible_port | int }} ct state established,related counter accept
+          {% if inventory_hostname == 'vps-hetzner-prod' %}
+                  iifname { {{ wan_ssh_interfaces.stdout | trim }} } ip saddr { {{ wan_ssh_service_sources.stdout | trim }} } tcp dport {{ ansible_port | int }} counter accept
+          {% endif %}
                   iifname { {{ wan_ssh_interfaces.stdout | trim }} } tcp dport {{ ansible_port | int }} counter drop
               }
           }

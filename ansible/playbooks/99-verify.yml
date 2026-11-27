@@ -323,6 +323,36 @@
     - name: "verify | WAN SSH blocking policy"
       ansible.builtin.raw: |
         set -- $SSH_CONNECTION
+        {% if private_admin_wan_ssh_service_only | default(false) | bool %}
+        if systemctl is-active --quiet praefectus-wan-ssh.service &&
+           systemctl is-enabled --quiet praefectus-wan-ssh.service &&
+           python3 - "$4" {{ vault_hetzner_wan_ssh_service_sources | default({}) | to_json | quote }} <<'PY'
+        import json
+        import re
+        import subprocess
+        import sys
+
+        chain = subprocess.check_output(['sudo', '-n', 'nft', '-n', 'list', 'chain',
+                                         'inet', 'praefectus_wan_ssh', 'ingress'], text=True)
+        port = int(sys.argv[1])
+        sources = set(json.loads(sys.argv[2]).values())
+        rules = [line.strip() for line in chain.splitlines() if line.strip().startswith('iifname ')]
+        if len(rules) != 3 or len(sources) != 2 or 'hook input' not in chain:
+            raise SystemExit(1)
+        established = re.fullmatch(rf'(iifname .+) tcp dport {port} ct state (.+) counter packets \d+ bytes \d+ accept', rules[0])
+        allowed = re.fullmatch(rf'(iifname .+) ip saddr \x7b([^\x7d]+)\x7d tcp dport {port} counter packets \d+ bytes \d+ accept', rules[1])
+        denied = re.fullmatch(rf'(iifname .+) tcp dport {port} counter packets \d+ bytes \d+ drop', rules[2])
+        if not (established and allowed and denied and established[1] == allowed[1] == denied[1]
+                and {state.strip() for state in established[2].split(',')} in ({'established', 'related'}, {'0x2', '0x4'})
+                and {address.strip() for address in allowed[2].split(',')} == sources):
+            raise SystemExit(1)
+        PY
+        then
+          echo 'OK WAN SSH service-only policy'
+        else
+          echo 'FAIL WAN SSH service-only policy'
+        fi
+        {% else %}
         if systemctl is-active --quiet praefectus-wan-ssh.service &&
            systemctl is-enabled --quiet praefectus-wan-ssh.service &&
            sudo -n nft -n list chain inet praefectus_wan_ssh ingress |
@@ -331,10 +361,12 @@
         else
           echo 'FAIL WAN SSH blocking policy'
         fi
+        {% endif %}
       register: vfy_wan_ssh_raw
       changed_when: false
       check_mode: false
-      when: private_admin_wan_ssh_closed | default(false) | bool
+      no_log: true
+      when: private_admin_wan_ssh_closed | default(false) | bool or private_admin_wan_ssh_service_only | default(false) | bool
 
     - name: "verify | Maxgram watchdog WAN source restriction"
       ansible.builtin.raw: |

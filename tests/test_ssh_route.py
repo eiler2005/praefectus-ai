@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -205,6 +206,44 @@ class PrivateSSHPolicyTests(unittest.TestCase):
         self.assertEqual(self.check_policy(backup=True)[-1], "OK forwarding-only SSH backup policy")
         self.assertEqual(self.check_policy(backup=True, permitopen="any")[-1],
                          "FAIL forwarding-only SSH backup policy")
+
+    def test_wan_service_guard_rejects_unexpected_source(self):
+        class PlaybookLoader(yaml.SafeLoader):
+            pass
+
+        PlaybookLoader.add_constructor("!unsafe", yaml.SafeLoader.construct_scalar)
+        playbook = ROOT / "ansible/playbooks/99-verify.yml"
+        tasks = yaml.load(playbook.read_text(), Loader=PlaybookLoader)[0]["tasks"]
+        command = next(task["ansible.builtin.raw"] for task in tasks
+                       if task["name"] == "verify | WAN SSH blocking policy")
+        renderer = jinja2.Environment()
+        renderer.filters.update(bool=bool, quote=shlex.quote, to_json=json.dumps)
+        command = renderer.from_string(command).render(
+            private_admin_wan_ssh_service_only=True,
+            vault_hetzner_wan_ssh_service_sources={"channel_m": "192.0.2.3", "observer": "192.0.2.4"},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory)
+            sudo = binary / "sudo"
+            service = binary / "systemctl"
+            sudo.write_text('#!/bin/sh\ncat "$TEST_CHAIN"\n')
+            service.write_text('#!/bin/sh\nexit 0\n')
+            sudo.chmod(0o700)
+            service.chmod(0o700)
+            chain = binary / "chain"
+            env = {**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+                   "TEST_CHAIN": str(chain), "SSH_CONNECTION": "192.0.2.1 12345 192.0.2.2 22"}
+            for source, expected in [("192.0.2.4", "OK"), ("192.0.2.5", "FAIL")]:
+                with self.subTest(source=source):
+                    chain.write_text(
+                        'type filter hook input priority mangle; policy accept;\n'
+                        'iifname "eth0" tcp dport 22 ct state 0x2,0x4 counter packets 1 bytes 40 accept\n'
+                        f'iifname "eth0" ip saddr {{ 192.0.2.3, {source} }} tcp dport 22 counter packets 1 bytes 40 accept\n'
+                        'iifname "eth0" tcp dport 22 counter packets 0 bytes 0 drop\n'
+                    )
+                    result = subprocess.run(["bash", "-c", command], text=True,
+                                            capture_output=True, check=True, timeout=10, env=env)
+                    self.assertEqual(result.stdout.strip(), f"{expected} WAN SSH service-only policy")
 
 
 if __name__ == "__main__":

@@ -136,6 +136,20 @@ external SSH blocking and the expected public services, stop
 `praefectus-wan-ssh-rollback.timer` from the private session. Leave the timer
 armed if any acceptance check fails.
 
+Hetzner uses the same host ingress guard with two exact IPv4 service sources
+in `vault_hetzner_wan_ssh_service_sources`. Check Channel M and the Hermes
+observer, and test the separate router recovery SSH listener before applying.
+
+```bash
+VPS_SSH_ROUTE=private ansible-playbook playbooks/46-hermes-private-ssh.yml \
+  -e wan_ssh_target=vps-hetzner-prod --check --diff
+```
+
+After reviewing the dry run, apply with `-e wan_ssh_ready=true`. Check a fresh
+private session, fresh successful authentications from both allowed sources and
+the independent router recovery path before stopping the rollback timer. If a
+service source changes, update its scoped Vault entry after verifying ownership.
+
 Review HTTPS and other intentional public services separately using the
 [port map](../ports.md) and [ownership matrix](../ownership-matrix.md).
 An SSH cutover does not require removing public app or ACME endpoints. Private
