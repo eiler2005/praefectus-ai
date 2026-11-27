@@ -4,6 +4,35 @@ The operator reviews every managed VPS on the cadence below and records the
 time window, status, findings and next actions. Use the
 [administrative access standard](../vps-access-standard.md) to assess drift.
 
+## Server-side archive
+
+Each managed VPS saves one root-only JSON report per UTC day under
+`/var/log/praefectus-security-audit/YYYY-MM-DD.json`. The daily systemd timer
+captures the previous seven days of SSH events, Fail2ban status, and changes
+in listeners and Docker publications. Reports are retained for 90 days.
+The archive works while the Mac is offline and requires no Telegram credentials.
+
+```bash
+# From a private SSH session on the VPS
+sudo ls -lt /var/log/praefectus-security-audit/
+sudo cat /var/log/praefectus-security-audit/YYYY-MM-DD.json
+systemctl list-timers praefectus-security-audit.timer
+sudo journalctl -u praefectus-security-audit.service -n 25 --no-pager
+sudo tail -n 30 /var/log/vps-monitor.log /var/log/vps-external-watchdog.log
+```
+
+Use increases in `rejected`, `invalid_user`, and `preauth` to spot probing.
+These counters can overlap. Investigate unexplained successful logins,
+unexpected changes in exposed services, and an inactive Fail2ban jail. SSH
+source addresses and key fingerprints stay in the original SSH journal. Raw
+entries follow the separate journal retention policy, so save evidence promptly
+when investigating an incident. Daily reports cover overlapping windows.
+
+Install or update the archive with `ansible/playbooks/21-security-audit.yml`
+through private SSH. Preview with `--check --diff`, then apply one host at a time.
+
+## Audit cadence
+
 | When | Review | Evidence |
 |---|---|---|
 | Weekly, before log cleanup | Check retained SSH journal coverage, failed attempts, invalid users, successful logins and Fail2ban. Compare the window with the previous review. Run the health gate and check for new listeners or Docker bindings. | Journal coverage and counts, unexplained successful logins, SSH jail status, host check results and port changes. |

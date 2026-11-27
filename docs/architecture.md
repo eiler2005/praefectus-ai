@@ -54,6 +54,10 @@ This split lets you:
 
 ## Monitoring architecture
 
+The [administrative access standard](vps-access-standard.md) maps Tailscale,
+provider recovery access, routing dependencies, public HTTPS and watchdog
+traffic for the reference VPS hosts.
+
 `20-monitoring.yml` installs two host-owned systemd timer loops under
 `/opt/vps-monitor/`:
 
@@ -61,6 +65,9 @@ This split lets you:
 |---|---|---|---|
 | `vps-monitor.timer` | 5 min | Local host resources and expected containers | The host is reachable, but disk, RAM, swap, Docker, container state, restarts, or recent OOM events are suspicious. |
 | `vps-external-watchdog.timer` | 1 min | Peer VPS reachability from another managed VPS | The checked host may be powered off, hung, firewalled, or unreachable before its own local monitor can report. |
+
+`21-security-audit.yml` installs a daily server-local report archive under
+`/var/log/praefectus-security-audit/`. See the [security audit runbook](runbooks/security-audit.md).
 
 The local monitor is the early-warning layer. It evaluates disk pressure,
 available RAM, swap usage, Docker daemon state, expected containers, high-risk

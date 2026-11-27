@@ -1,0 +1,66 @@
+---
+- name: Install the server-local security audit archive
+  hosts: vps
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Install the audit collector
+      ansible.builtin.copy:
+        src: ../../modules/security-audit/bin/security-audit.py
+        dest: /usr/local/bin/praefectus-security-audit.py
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the audit service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/praefectus-security-audit.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=PraefectusAI local security audit
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/python3 /usr/local/bin/praefectus-security-audit.py --archive
+          TimeoutStartSec=2min
+          LogsDirectory=praefectus-security-audit
+          LogsDirectoryMode=0700
+          UMask=0077
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ProtectHome=yes
+          PrivateTmp=yes
+
+    - name: Install the daily timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/praefectus-security-audit.timer
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Daily PraefectusAI security audit
+
+          [Timer]
+          OnCalendar=daily
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable the daily timer
+      ansible.builtin.systemd_service:
+        name: praefectus-security-audit.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+    - name: Collect a report and verify the service can write its archive
+      ansible.builtin.systemd_service:
+        name: praefectus-security-audit.service
+        state: started
+      when: not ansible_check_mode

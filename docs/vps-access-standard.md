@@ -1,5 +1,38 @@
 # VPS administrative access standard
 
+## Reference architecture
+
+Tailscale is the administrative network for both hosts. Team-managed traffic and
+public applications have their own entrypoints. The host ingress policy scopes
+administrative OpenSSH to the approved operator Mac. OpenSSH verifies the
+operator key and the client pins each host's identity. Provider consoles give
+the operator an independent recovery path.
+
+```mermaid
+flowchart LR
+    Mac[Operator Mac] --> Tailnet[Tailscale]
+    Tailnet --> Hermes[Hermes OpenSSH]
+    Tailnet --> Hetzner[Hetzner OpenSSH]
+    Console[Provider consoles] --> Hermes
+    Console --> Hetzner
+    Mac -->|Independent SSH forward| Backup[Hetzner router recovery listener]
+    Backup -->|Single allowed destination| Router
+    Router[Home router] -->|Channel M reverse tunnel| Hetzner
+    Observer[Hermes Maxgram observer] -->|Scoped SSH check| Hetzner
+    Hetzner -->|Signed Maxgram push| Receiver[Hermes firewall and receiver]
+    Internet[Application clients] -->|Public HTTPS| Edge[Caddy and owned upstreams]
+```
+
+Use the same design on new VPS hosts. Tailscale tracks the operator's device
+when its public address changes, so the reference model needs neither a
+second VPN interface nor an IP heartbeat. Public exceptions still require an
+owner, a source policy and an acceptance test. See the [port map](ports.md).
+
+Each VPS runs a local audit timer that archives SSH event counts, Fail2ban
+status and exposure changes, and an external reachability watchdog. The
+[security audit runbook](runbooks/security-audit.md) documents the 90-day
+archive and where to inspect original authentication events.
+
 ## Required controls
 
 - Operators use ordinary OpenSSH over a private network, with a named
@@ -43,7 +76,25 @@ existing hosts.
 | Host | Deployment status | Remaining acceptance |
 |---|---|---|
 | Hermes | Administrative SSH is private over Tailscale. The host firewall allows the operator Mac to reach OpenSSH and blocks new WAN SSH connections. Direct root SSH and X11 forwarding are disabled. SSH allows three authentication attempts per connection. Provider console recovery and denial from another tailnet device were verified. A second Mac network and the reboot checks passed. Hostkey InvAPI does not expose a cloud firewall rule editor. | If public IPv6 is provisioned, verify WAN SSH denial from an external IPv6 client. |
-| Hetzner | Main WAN SSH is source-allowlisted. Direct root SSH is disabled. The operator Mac reached private SSH with sudo before and after reboot, and a second tailnet peer was denied. The operator confirmed Linux console access at the provider. The forwarding-only router backup passed a direct end-to-end session. The Channel M tunnel reconnected and MAX reported its expected egress. | Test Channel A from the work client. Finish assigning WAN SSH sources to their consumers before narrowing host and provider rules. |
+| Hetzner | Tailscale is the operator route. Main WAN SSH is source-allowlisted for existing consumers. Direct root SSH is disabled. The operator Mac reached private SSH with sudo before and after reboot, and a second tailnet peer was denied. The operator confirmed Linux console access at the provider. The operator elected to retain independent public router recovery. The forwarding-only backup passed a direct end-to-end session. The Channel M tunnel reconnected and MAX reported its expected egress. | Verify the actual work client in Channel A. Retire only surplus main SSH source allows after confirming the consumer and an alternate path. |
+
+## Public exceptions and verification
+
+| Entry | Owner and scope | Acceptance |
+|---|---|---|
+| Hetzner main WAN SSH | PraefectusAI owns host ingress, with an IP allowlist at the host and provider. Known service consumers are the router's reverse tunnel and the Hermes Maxgram observer. | Check a new Channel M connection and observer success before removing a related source. Check that unauthorized sources fail after a rule change. |
+| Hetzner independent router recovery | `router_configuration` owns its separate forwarding-only listener. Its IPv4 ingress remains available for roaming recovery. SSH requires the dedicated key and restricts forwarding to a single router destination. | `99-verify` checks key-only authentication, root denial, the disabled session channel and the forwarding destination. Test `ssh ghostroute-router-backup true` from outside Tailscale. |
+| Public HTTPS and ACME | Caddy and its app-owned upstreams. Channel A uses the routing edge. Keep source restrictions on endpoints whose clients are known, such as the Maxgram receiver. See the port map for app ownership. | Validate the running proxy configurations and use the service's named endpoint for TLS and application checks. A TCP listener alone does not validate the routing or login policy. |
+
+The 27 November review validated the running Caddy configurations on both hosts
+and confirmed Channel A's active DNS, HTTPS egress and direct-path probes through
+the router collector. The Home Reality structure check still reports `CRIT`
+when the JSON keys are ordered differently. Structured inspection found both
+route branches. The check and the real work-client acceptance remain follow-ups.
+
+Fail2ban is active on both hosts. Hetzner uses the native `nftables` action.
+Hermes uses `iptables-multiport` with the `nf_tables` backend. Keep the active
+jails and current bans during unrelated access changes.
 
 The [port map](ports.md) records the intended watchdog source restriction.
 The Maxgram project (`maxtg_bridge`) owns the signed push receiver on Hermes

@@ -3,7 +3,7 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -22,6 +22,8 @@ SSH_EVENTS = {
     'preauth': re.compile(r'\[preauth\]$'),
 }
 HOSTS = ('vps-hostkey-hermes', 'vps-hetzner-prod')
+SERVER_ARCHIVE = Path('/var/log/praefectus-security-audit')
+ARCHIVE_RETENTION_DAYS = 90
 
 
 def ssh_counts(messages):
@@ -119,8 +121,11 @@ def install_macos_weekly(root):
     print(path)
 
 
-def flag_exposure_drift(directory, hosts):
+def flag_exposure_drift(directory, hosts, before=None):
     previous_files = sorted(directory.glob('*.json'))
+    if before is not None:
+        previous_files = [path for path in previous_files
+                          if re.fullmatch(r'\d{4}-\d{2}-\d{2}', path.stem) and path.name < before]
     if not previous_files:
         return
     previous = json.loads(previous_files[-1].read_text())['hosts']
@@ -132,15 +137,32 @@ def flag_exposure_drift(directory, hosts):
         }
 
 
+def archive_report(directory, now, days):
+    hosts = {'local': collect(days)}
+    name = f'{now:%Y-%m-%d}.json'
+    flag_exposure_drift(directory, hosts, before=name)
+    report = {'collected_at_utc': now.isoformat(), 'hosts': hosts}
+    save_report(directory, name, report)
+    cutoff = (now.date() - timedelta(days=ARCHIVE_RETENTION_DAYS - 1)).isoformat()
+    for path in directory.glob('*.json'):
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', path.stem) and path.stem < cutoff:
+            path.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--days', type=int, choices=range(1, 32), default=7, metavar='1–31')
     parser.add_argument('--host', choices=HOSTS, action='append')
     parser.add_argument('--save', action='store_true')
+    parser.add_argument('--archive', action='store_true', help='Save the local host report in the server archive.')
     parser.add_argument('--install-macos-weekly', action='store_true',
                         help='Install a LaunchAgent for Mondays at 10:00 local time, starting after login.')
     parser.add_argument('--remote', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    now = datetime.now(timezone.utc)
+    if args.archive:
+        archive_report(SERVER_ARCHIVE, now, args.days)
+        return 0
     if args.remote:
         print(json.dumps(collect(args.days)))
         return 0
@@ -149,7 +171,6 @@ def main():
     if args.install_macos_weekly:
         install_macos_weekly(root)
         return 0
-    now = datetime.now(timezone.utc)
     hosts = collect_hosts(root, args.host or HOSTS, args.days)
     report = {'collected_at_utc': now.isoformat(), 'hosts': hosts}
     if args.save:

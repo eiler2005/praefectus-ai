@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 AUDIT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'modules/security-audit/bin/security-audit.py'))
@@ -31,3 +33,20 @@ class SecurityAuditTests(unittest.TestCase):
             report = directory / 'audit.json'
             self.assertEqual(report.stat().st_mode & 0o777, 0o600)
             self.assertEqual(json.loads(report.read_text()), {'status': 'failed'})
+
+    def test_daily_archive_retains_previous_day_for_drift_and_prunes_old_reports(self):
+        archive = AUDIT['archive_report']
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            old = {'hosts': {'local': {'listeners': {'count': 1}}}}
+            AUDIT['save_report'](directory, '2026-01-01.json', old)
+            AUDIT['save_report'](directory, '2026-06-03.json', old)
+            AUDIT['save_report'](directory, 'notes.json', {})
+            now = datetime(2026, 6, 4, tzinfo=timezone.utc)
+            with patch.dict(archive.__globals__, {'collect': lambda days: {'listeners': {'count': 2}}}):
+                archive(directory, now, 7)
+                archive(directory, now, 7)
+            self.assertFalse((directory / '2026-01-01.json').exists())
+            self.assertTrue((directory / 'notes.json').exists())
+            report = json.loads((directory / '2026-06-04.json').read_text())
+            self.assertTrue(report['hosts']['local']['exposure_drift']['listeners'])
