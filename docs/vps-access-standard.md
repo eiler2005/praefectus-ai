@@ -13,10 +13,12 @@ flowchart LR
     Mac[Operator Mac] --> Tailnet[Tailscale]
     Tailnet --> Hermes[Hermes OpenSSH]
     Tailnet --> Hetzner[Hetzner OpenSSH]
+    Tailnet -->|Approved Mac only, pinned SSH key| Router
     Console[Provider consoles] --> Hermes
     Console --> Hetzner
     Mac -->|Independent SSH forward| Backup[Hetzner router recovery listener]
     Backup -->|Single allowed destination| Router
+    Router -->|Private Tailscale syslog| Logs[Hetzner router archive]
     Router[Home router] -->|Channel M reverse tunnel| Hetzner
     Observer[Hermes Maxgram observer] -->|Scoped SSH check| Hetzner
     Hetzner -->|Signed Maxgram push| Receiver[Hermes firewall and receiver]
@@ -95,6 +97,38 @@ route branches. The check and the real work-client acceptance remain follow-ups.
 Fail2ban is active on both hosts. Hetzner uses the native `nftables` action.
 Hermes uses `iptables-multiport` with the `nf_tables` backend. Keep the active
 jails and current bans during unrelated access changes.
+
+## Router security follow-up
+
+The router upgrade to Merlin `3006.102.9_0` is complete. A backup preceded the
+upgrade, and LAN and recovery SSH, Entware, DNS and routing passed the post-boot
+checks. AiProtection and Two-Way IPS are enabled.
+
+The router sends system logs privately to a root-only archive on Hetzner.
+Delivery, rotation and delivery after rotation passed.
+[Security audit runbook](runbooks/security-audit.md#router-logs-on-hetzner)
+
+UPnP was disabled after finding four expired leases for the operator Mac
+and zero active mappings. The leases covered Syncthing and NAT-PMP. The
+UPnP daemon stopped and the configured Syncthing peer stayed connected.
+
+The Mac uses `ssh ghostroute-router-tailnet` with the existing verified router
+host key and individual client key. The router permits its registered tailnet
+IPv4 on the SSH port. A fresh Mac session and a denied connection from
+Hetzner were verified. The LAN and independent public Hetzner recovery routes
+also passed with Tailscale inbound access temporarily blocked. The router
+does not advertise routes or act as an exit node.
+
+The Mac opened a new private router SSH session from a second network while
+the direct LAN route was unavailable. The independent public SSH path did
+not pass from that network.
+
+For WAN SSH retirement, confirm recovery from the intended external networks.
+The direct WAN SSH allowlist currently serves the independent Hetzner recovery
+route and the approved collector or bastion paths. Migrate and retest these
+callers, and obtain operator acceptance of an independent replacement before
+retiring the backup. Verify WAN denial, private access, routing channels and
+log collection after cutover.
 
 The [port map](ports.md) records the intended watchdog source restriction.
 The Maxgram project (`maxtg_bridge`) owns the signed push receiver on Hermes

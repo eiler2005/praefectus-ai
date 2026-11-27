@@ -1,0 +1,161 @@
+---
+- name: Install the private router syslog archive on Hetzner
+  hosts: vps-hetzner-prod
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../group_vars/all/vault.yml
+  vars:
+    router_log_label: "{{ vault_router_syslog_peer | default('') }}"
+    router_log_config: /etc/rsyslog.d/praefectus-router-syslog.standalone
+    router_log_dir: /var/log/praefectus-router-syslog
+    router_log_contents: |
+      module(load="imudp")
+      ruleset(name="RouterArchive") {
+        if $fromhost-ip == "{{ router_log_source }}" then {
+          action(type="omfile" file="{{ router_log_dir }}/router.log" fileCreateMode="0600")
+        }
+        stop
+      }
+      input(type="imudp" address="{{ router_log_host }}" port="514" ruleset="RouterArchive")
+  tasks:
+    - name: Require private SSH and a selected router peer
+      ansible.builtin.assert:
+        that:
+          - vps_ssh_route == 'private'
+          - router_log_label is match('^[a-z0-9][a-z0-9-]*$')
+        fail_msg: Use the private SSH route and record an authenticated router peer in Vault.
+
+    - name: Read the Tailscale peer map
+      ansible.builtin.command: tailscale status --json
+      register: router_log_tailnet
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Resolve receiver and sender identities
+      ansible.builtin.set_fact:
+        router_log_host_ips: "{{ (router_log_tailnet.stdout | from_json).TailscaleIPs | select('match', '^[0-9.]+$') | list }}"
+        router_log_peers: >-
+          {{ (router_log_tailnet.stdout | from_json).Peer.values()
+             | selectattr('DNSName', 'match', '^' ~ (router_log_label | regex_escape) ~ '[.]') | list }}
+      no_log: true
+
+    - name: Reject ambiguous or unavailable tailnet identities
+      ansible.builtin.assert:
+        that:
+          - (router_log_tailnet.stdout | from_json).BackendState == 'Running'
+          - router_log_host_ips | length == 1
+          - router_log_peers | length == 1
+          - router_log_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | list | length == 1
+      no_log: true
+
+    - name: Set addresses for the scoped listener
+      ansible.builtin.set_fact:
+        router_log_host: "{{ router_log_host_ips[0] }}"
+        router_log_source: "{{ router_log_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | first }}"
+      no_log: true
+
+    - name: Confirm the host firewall permits only the approved router syslog source
+      ansible.builtin.command: /usr/sbin/nft list chain inet praefectus_tailnet ingress
+      register: router_log_guard
+      failed_when: >-
+        router_log_guard.rc != 0 or
+        ('ip saddr ' ~ router_log_source ~ ' ip daddr ' ~ router_log_host ~ ' udp dport 514') not in router_log_guard.stdout
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Validate and install the isolated syslog configuration
+      block:
+        - name: Stage a candidate in the rsyslog AppArmor read scope
+          ansible.builtin.copy:
+            dest: "{{ router_log_config }}.candidate"
+            content: "{{ router_log_contents }}"
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+          when: not ansible_check_mode
+
+        - name: Verify the syntax using the installed daemon
+          ansible.builtin.command:
+            argv: [/usr/sbin/rsyslogd, -N1, -f, "{{ router_log_config }}.candidate"]
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Install the validated receiver outside the system syslog include glob
+          ansible.builtin.copy:
+            dest: "{{ router_log_config }}"
+            content: "{{ router_log_contents }}"
+            owner: root
+            group: root
+            mode: '0600'
+          register: router_log_config_file
+          no_log: true
+      always:
+        - name: Remove the candidate
+          ansible.builtin.file:
+            path: "{{ router_log_config }}.candidate"
+            state: absent
+          when: not ansible_check_mode
+
+    - name: Install the isolated syslog service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/praefectus-router-syslog.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=PraefectusAI router syslog archive over Tailscale
+          Requires=praefectus-tailnet-ssh.service
+          After=praefectus-tailnet-ssh.service tailscaled.service
+          StartLimitIntervalSec=0
+
+          [Service]
+          Type=simple
+          ExecStartPre=/bin/sh -c '/usr/sbin/ip -4 -o addr show dev tailscale0 | /bin/grep -Fq " {{ router_log_host }}/"'
+          ExecStart=/usr/sbin/rsyslogd -n -iNONE -f {{ router_log_config }}
+          Restart=on-failure
+          RestartSec=5s
+          LogsDirectory=praefectus-router-syslog
+          LogsDirectoryMode=0700
+          UMask=0077
+          NoNewPrivileges=yes
+          ProtectSystem=strict
+          ProtectHome=yes
+
+          [Install]
+          WantedBy=multi-user.target
+      register: router_log_unit
+      no_log: true
+
+    - name: Rotate the private router logs daily
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/praefectus-router-syslog
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          {{ router_log_dir }}/router.log {
+              daily
+              rotate 29
+              maxage 30
+              missingok
+              notifempty
+              compress
+              delaycompress
+              create 0600 root root
+              postrotate
+                  /usr/bin/systemctl kill --signal=HUP praefectus-router-syslog.service
+              endscript
+          }
+
+    - name: Enable and start the isolated syslog receiver
+      ansible.builtin.systemd_service:
+        name: praefectus-router-syslog.service
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if (router_log_unit.changed or router_log_config_file.changed) else 'started' }}"
+      when: not ansible_check_mode

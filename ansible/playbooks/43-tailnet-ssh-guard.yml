@@ -3,9 +3,12 @@
   hosts: vps
   gather_facts: false
   become: true
+  vars_files:
+    - ../group_vars/all/vault.yml
   vars:
     guard_rules_path: /etc/praefectus-tailnet-ssh.nft
     guard_service: praefectus-tailnet-ssh.service
+    guard_router_label: "{{ vault_router_syslog_peer | default('') if inventory_hostname == 'vps-hetzner-prod' else '' }}"
     guard_rules: |
       add table inet praefectus_tailnet
       flush table inet praefectus_tailnet
@@ -14,6 +17,9 @@
               type filter hook prerouting priority -150; policy accept;
               iifname "tailscale0" ct state established,related counter accept
               iifname "tailscale0" ip saddr {{ guard_mac_ip }} ip daddr {{ guard_host_ip }} tcp dport {{ ansible_port | int }} counter accept
+      {% if guard_router_label | length > 0 %}
+              iifname "tailscale0" ip saddr {{ guard_router_ip }} ip daddr {{ guard_host_ip }} udp dport 514 counter accept
+      {% endif %}
               iifname "tailscale0" counter drop
           }
       }
@@ -42,6 +48,9 @@
         guard_host_ip: >-
           {{ (guard_tailnet.stdout | from_json).TailscaleIPs
              | select('match', '^[0-9.]+$') | first | default('') }}
+        guard_router_peers: >-
+          {{ (guard_tailnet.stdout | from_json).Peer.values()
+             | selectattr('DNSName', 'match', '^' ~ (guard_router_label | regex_escape) ~ '[.]') | list }}
       no_log: true
 
     - name: Confirm Tailscale and the device selection
@@ -58,6 +67,21 @@
       ansible.builtin.set_fact:
         guard_mac_ip: "{{ guard_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | first | default('') }}"
       no_log: true
+
+    - name: Require exactly one approved router for syslog ingress
+      ansible.builtin.assert:
+        that:
+          - guard_router_label is match('^[a-z0-9][a-z0-9-]*$')
+          - guard_router_peers | length == 1
+          - guard_router_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | list | length == 1
+      no_log: true
+      when: guard_router_label | length > 0
+
+    - name: Extract the router Tailscale IPv4
+      ansible.builtin.set_fact:
+        guard_router_ip: "{{ guard_router_peers[0].TailscaleIPs | select('match', '^[0-9.]+$') | first }}"
+      no_log: true
+      when: guard_router_label | length > 0
 
     - name: Validate the scoped rules without applying them
       ansible.builtin.command:
@@ -140,4 +164,5 @@
           - "'hook prerouting priority mangle' in guard_active.stdout or 'hook prerouting priority -150' in guard_active.stdout"
           - "'ip saddr ' ~ guard_mac_ip ~ ' ip daddr ' ~ guard_host_ip ~ ' tcp dport ' ~ (ansible_port | string) in guard_active.stdout"
           - guard_active.stdout is search('iifname "tailscale0" counter[^\n]* drop')
+          - guard_router_label | length == 0 or ('ip saddr ' ~ guard_router_ip ~ ' ip daddr ' ~ guard_host_ip ~ ' udp dport 514') in guard_active.stdout
       when: not ansible_check_mode

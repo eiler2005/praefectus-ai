@@ -31,11 +31,46 @@ when investigating an incident. Daily reports cover overlapping windows.
 Install or update the archive with `ansible/playbooks/21-security-audit.yml`
 through private SSH. Preview with `--check --diff`, then apply one host at a time.
 
+## Router logs on Hetzner
+
+The bootstrap snapshot is collected over pinned LAN SSH and transferred to
+Hetzner through its private SSH route. It is root-only under
+`/var/log/praefectus-router-syslog/bootstrap-*.log`.
+
+Continuous collection uses the router's native syslog over UDP/514 inside
+Tailscale. The receiver is a separate rsyslog service with a private bind
+address. Both nftables and rsyslog restrict the sender to the approved router
+peer. The regular VPS syslog service retains its own configuration. The live
+archive is `/var/log/praefectus-router-syslog/router.log`, with daily rotation
+and retention of up to 30 days. AiProtection entries are included when Merlin
+forwards them in the system log.
+
+The deployed service is `praefectus-router-syslog.service`. A live router
+marker was recovered from the rotated archive and a new marker reached the
+active file after rotation. Use incoming timestamps and the coverage of the
+retained files when reviewing SSH failures or firewall events. Compare any
+successful administrative sessions with expected access and review the Merlin
+AiProtection history separately for events absent from syslog.
+
+```bash
+sudo systemctl status praefectus-router-syslog.service
+sudo ls -l /var/log/praefectus-router-syslog
+sudo tail -n 100 /var/log/praefectus-router-syslog/router.log
+```
+
+After enrolling the router in the same tailnet, verify its identity and set
+`vault_router_syslog_peer` in encrypted Vault. Preview and apply
+`43-tailnet-ssh-guard.yml` to Hetzner using the approved Mac label, then preview
+and apply `22-router-syslog.yml` via private SSH. Verify the listening address,
+set the router's remote log server to the private VPS address, and confirm a
+test event appears in the archive. Confirm logrotate validation before relying
+on continuous collection. The bootstrap snapshot has separate manual retention.
+
 ## Audit cadence
 
 | When | Review | Evidence |
 |---|---|---|
-| Weekly, before log cleanup | Check retained SSH journal coverage, failed attempts, invalid users, successful logins and Fail2ban. Compare the window with the previous review. Run the health gate and check for new listeners or Docker bindings. | Journal coverage and counts, unexplained successful logins, SSH jail status, host check results and port changes. |
+| Weekly, before log cleanup | Check retained VPS SSH journal coverage, failed attempts, invalid users, successful logins and Fail2ban. On Hetzner, check router log freshness and review router SSH and firewall events. Compare the window with the previous review. Run the health gate and check for new listeners or Docker bindings. | Journal coverage and counts, unexplained successful logins, SSH jail status, router archive coverage, host check results and port changes. |
 | Monthly | Reconcile authorized keys and automation accounts with their owners. Review effective SSH settings, cloud firewall and Docker publishing for IPv4 and IPv6. Check security-update history and pending reboots. | Approved key inventory, change approvals, supported package status and follow-up owners. |
 | Quarterly | Test access from a second network and test the provider recovery console. Recheck each public exception from both an approved source and an independent source. Review and exercise recovery from a known-good backup. | Successful private and recovery access, positive and negative reachability checks, and date of the restore exercise. |
 | After a relevant change or an alert | Repeat the checks for affected paths. Escalate immediately on evidence of unauthorized access or unexpected public reachability of a protected service. | Change reference, confirmed outcome and action owner. |

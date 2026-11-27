@@ -6,8 +6,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import jinja2
+import yaml
 
-AUDIT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'modules/security-audit/bin/security-audit.py'))
+
+ROOT = Path(__file__).resolve().parents[1]
+AUDIT = runpy.run_path(str(ROOT / 'modules/security-audit/bin/security-audit.py'))
 
 
 class SecurityAuditTests(unittest.TestCase):
@@ -50,3 +54,24 @@ class SecurityAuditTests(unittest.TestCase):
             self.assertTrue((directory / 'notes.json').exists())
             report = json.loads((directory / '2026-06-04.json').read_text())
             self.assertTrue(report['hosts']['local']['exposure_drift']['listeners'])
+
+    def test_router_syslog_is_optional_and_scoped_before_the_drop_rule(self):
+        playbook = ROOT / 'ansible/playbooks/43-tailnet-ssh-guard.yml'
+        rules = yaml.safe_load(playbook.read_text())[0]['vars']['guard_rules']
+        template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(rules)
+        variables = {'guard_mac_ip': '192.0.2.2', 'guard_host_ip': '192.0.2.3', 'ansible_port': 22}
+        self.assertNotIn('udp dport', template.render(**variables, guard_router_label=''))
+        configured = template.render(**variables, guard_router_label='router', guard_router_ip='192.0.2.4')
+        allowed = 'iifname "tailscale0" ip saddr 192.0.2.4 ip daddr 192.0.2.3 udp dport 514 counter accept'
+        self.assertEqual(configured.count('udp dport'), 1)
+        self.assertLess(configured.index(allowed), configured.index('iifname "tailscale0" counter drop'))
+
+    def test_router_syslog_receiver_binds_the_private_address_and_checks_source(self):
+        playbook = ROOT / 'ansible/playbooks/22-router-syslog.yml'
+        config = yaml.safe_load(playbook.read_text())[0]['vars']['router_log_contents']
+        config = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(config).render(
+            router_log_host='192.0.2.3', router_log_source='192.0.2.4', router_log_dir='/var/log/audit-fixture',
+        )
+        self.assertIn('address="192.0.2.3" port="514"', config)
+        self.assertIn('$fromhost-ip == "192.0.2.4"', config)
+        self.assertIn('fileCreateMode="0600"', config)
