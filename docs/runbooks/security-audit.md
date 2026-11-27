@@ -52,10 +52,19 @@ retained files when reviewing SSH failures or firewall events. Compare any
 successful administrative sessions with expected access and review the Merlin
 AiProtection history separately for events absent from syslog.
 
+For a suspected router login, look for Dropbear authentication events in
+the active and rotated files. Correlate the time, source and key with an
+operator session or an approved collector run. The router SSH guard drops
+unapproved sources before Dropbear sees them. Its packet counters can reset
+when rules are reloaded. Syslog uses UDP, so a gap in the archive leaves
+that interval unverified.
+
 ```bash
 sudo systemctl status praefectus-router-syslog.service
 sudo ls -l /var/log/praefectus-router-syslog
 sudo tail -n 100 /var/log/praefectus-router-syslog/router.log
+sudo find /var/log/praefectus-router-syslog -maxdepth 1 -type f -name 'router.log*' \
+  -exec zgrep -ih 'dropbear' {} +
 ```
 
 After enrolling the router in the same tailnet, verify its identity and set

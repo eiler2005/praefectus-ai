@@ -1,48 +1,22 @@
-# Firewall rules — UFW
+# VPS firewall rules
 
-Current state of the UFW firewall. Update when rules change.
+## Administrative ingress
 
-> Real IPs live in `vault.yml`. This document uses placeholders.
+The host applies nftables rules to new SSH connections. UFW defaults to
+denying incoming traffic. Review the host rules, Docker publications and
+provider rules together when checking external exposure. Approved device
+and service addresses are stored in Vault.
 
----
+| Destination | Allowed source and purpose |
+|---|---|
+| Private SSH on both VPS hosts | Operator Mac on `tailscale0`, using its SSH key and a pinned server key |
+| Main WAN SSH on Hermes | New WAN connections are dropped |
+| Main WAN SSH on Hetzner | Two fixed IPv4 service sources for Channel M and the Hermes observer. Other new WAN connections are dropped, including IPv6. |
+| Separate Hetzner router recovery listener | Public IPv4, dedicated SSH key and forwarding restricted to the router |
+| Hetzner private syslog receiver | UDP/514 from the registered router peer to the Hetzner tailnet IPv4 address |
 
-## Current rules (template / example)
-
-```
-# sudo ufw status numbered
-Status: active
-
-     To                         Action      From
-     --                         ------      ----
-[ 1] 22/tcp                     ALLOW IN    <operator-home-ip>         # SSH from operator home
-[ 2] 22/tcp                     ALLOW IN    <work-ip>                  # SSH from work
-[ 3] 80/tcp                     ALLOW IN    Anywhere                   # HTTP for ACME
-[ 4] 443/tcp                    ALLOW IN    Anywhere                   # HTTPS + host/SNI Console fallback
-[ 5] 22000/tcp                  ALLOW IN    Anywhere                   # Syncthing data TCP
-[ 6] 22000/udp                  ALLOW IN    Anywhere                   # Syncthing data QUIC
-[ 7] 21027/udp                  ALLOW IN    Anywhere                   # Syncthing discovery
-[ 8] 22/tcp                     ALLOW IN    <operator-home-ip-2>       # SSH from operator (alt)
-[ 9] 22/tcp                     ALLOW IN    <trusted-ip-1>             # additional trusted SSH
-[10] 22/tcp                     ALLOW IN    <trusted-ip-2>
-[11] 53/tcp                     DENY IN     Anywhere                   # block public DNS
-[12] 53/udp                     DENY IN     Anywhere
-[13] 22/tcp                     ALLOW IN    <bastion-ip>               # bastion SSH
-[14] 15353/tcp                  ALLOW IN    172.22.0.0/16              # internal resolver from Docker bridge
-[15] 15353/udp                  ALLOW IN    172.22.0.0/16
-[16] 2087/tcp                   ALLOW IN    Anywhere                   # dedicated admin console HTTPS
-[17] 443/tcp                    ALLOW OUT   Anywhere                   (out)
-[18] 53                         ALLOW OUT   Anywhere                   (out)
-[19] 80/tcp (v6)                ALLOW IN    Anywhere (v6)              # HTTP for ACME
-[20] 443/tcp (v6)               ALLOW IN    Anywhere (v6)
-[21] 22000/tcp (v6)             ALLOW IN    Anywhere (v6)              # Syncthing data TCP
-[22] 22000/udp (v6)             ALLOW IN    Anywhere (v6)              # Syncthing data QUIC
-[23] 21027/udp (v6)             ALLOW IN    Anywhere (v6)              # Syncthing discovery
-[24] 53/tcp (v6)                DENY IN     Anywhere (v6)
-[25] 53/udp (v6)                DENY IN     Anywhere (v6)
-[26] 2087/tcp (v6)              ALLOW IN    Anywhere (v6)              # dedicated admin console HTTPS
-[27] 443/tcp                    ALLOW OUT   Anywhere (v6)              (out)
-[28] 53 (v6)                    ALLOW OUT   Anywhere (v6)              (out)
-```
+The [access standard](vps-access-standard.md) records owners and acceptance
+checks for these rules. The [port map](ports.md) covers application exposure.
 
 ---
 
@@ -50,7 +24,6 @@ Status: active
 
 | Port | Protocol | Why open | Owner |
 |---|---|---|---|
-| 22 | TCP | SSH from allowlisted IPs (multiple rules) | PraefectusAI |
 | 80 | TCP | HTTP → HTTPS redirect, ACME challenge | application owner (reverse proxy) |
 | 443 | TCP | HTTPS + multiplexed protocols on 443; GhostRoute Console can also be served by host/SNI on standard HTTPS | application owner / routing project |
 | 2087 | TCP | Dedicated admin console HTTPS listener (configured public Console path) | application owner / routing project |
@@ -60,8 +33,6 @@ Status: active
 | 15353 | TCP+UDP | Internal DNS resolver — only reachable from a defined Docker bridge | application owner |
 | 18057 | TCP | Channel M reverse MAX egress listener — reachable only from the compose Docker bridge; not a UFW public allow | router_configuration / maxtg_bridge |
 | 443, 53 | OUT | Outbound HTTPS and DNS — needed for apt, restic backups, ACME | PraefectusAI |
-
-**Everything else — DROP** (UFW default deny incoming).
 
 ### Non-UFW host rules
 
@@ -93,45 +64,40 @@ remain bound but no longer forward back to the home router.
 
 ---
 
-## Managing UFW
+## Verify the live policy
+
+Run these read-only checks in a private VPS session or the provider console.
 
 ```bash
-# View rules
-ssh deploy@<vps> 'sudo ufw status numbered'
-
-# Verify UFW is active
-ssh deploy@<vps> 'sudo ufw status | head -1'
-
-# DANGER: ufw disable closes SSH if you have no rescue path!
-# Never run without a working rescue (provider console, bastion).
+sudo ufw status verbose
+sudo nft list chain inet praefectus_tailnet ingress
+sudo nft list chain inet praefectus_wan_ssh ingress
 ```
 
 ### SSH allowlist and VPN changes
 
-SSH is allowlisted by source IP. If the operator switches to a third-party VPN, mobile hotspot, office network, or any other route with a new egress IP, direct SSH may fail even when the VPS is healthy. Before depending on a new route:
-
-1. Add the new source IP to the VPS SSH allowlist and any provider firewall allowlist.
-2. Verify direct SSH from that network: `./ansible/scripts/ssh-vps.sh 'echo OK'`.
-3. Keep a rescue path available before changing rules — bastion, provider console (e.g. Hetzner Cloud Console / AWS EC2 Console / DigitalOcean web terminal).
-
-Never replace the SSH allowlist with `Anywhere` as a convenience shortcut.
+When the Mac changes networks, keep Tailscale connected and test a fresh
+session with `VPS_SSH_ROUTE=private ./ansible/scripts/ssh-vps.sh --host <inventory-host> true`.
+The WAN allowlist tracks service egress addresses. If one of those addresses
+changes, confirm its owner, update its Vault entry and repeat its service test.
 
 ---
 
 ## Emergency access
 
-If UFW has locked you out of SSH:
-
-1. Open the provider's web console (e.g. Hetzner Cloud Console, AWS EC2 Console, DigitalOcean web terminal).
-2. `sudo ufw disable` → SSH access is restored.
-3. Re-add the rule that was missing, then re-enable: `sudo ufw allow 22/tcp && sudo ufw enable`.
+Use the provider's Linux console when private SSH fails. Check Tailscale,
+the SSH daemon and the two nftables chains above. Use the console or a
+held session to restore the last verified scoped rule with UFW active.
+Confirm a fresh private login before ending the recovery session.
+[SSH recovery runbook](runbooks/ssh-breakglass-bastion.md)
 
 ---
 
 ## maxtg-bridge external watchdog
 
-Two rules connect the production bridge host with its observer. They are
-independent controls and must exist in **both** UFW and the provider firewall.
+The observer checks the production bridge by SSH and the bridge sends a
+signed push back. The host firewall and applicable provider rules must allow
+each leg. Hermes filters the receiver before Docker destination NAT.
 
 | Host | Direction | Rule | Purpose |
 |---|---|---|---|

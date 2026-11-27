@@ -43,7 +43,7 @@ PraefectusAI reduces accidental leaks and operator mistakes within a **single-op
 |---|---|---|
 | Secret exfiltration via git | `secret-scan` pre-commit + CI; placeholders policy in [`AGENTS.md`](AGENTS.md); vault-only storage for real values | `./modules/secrets-management/bin/secret-scan` |
 | Vault password loss | Encrypted offsite backup of `~/.vault_pass.txt` (1Password or equivalent); periodic restore drill | Quarterly DR drill (see `docs/runbooks/`) |
-| SSH credential compromise | `40-security.yml` enforces `fail2ban` (sshd jail) + `MaxSessions` cap; `unattended-upgrades` for `-security` patches; key-only auth | `journalctl -u sshd \| grep Accepted`; `last`; `40-security.yml` audit step |
+| SSH credential compromise | The operator needs the approved tailnet device and an authorized SSH key. Public service exceptions restrict the source or forwarding destination. | Compare successful logins and authorized keys with known owners. Check the daily VPS reports and original authentication logs in the [audit runbook](docs/runbooks/security-audit.md). |
 | Disk-full outage | `10-disk-cleanup.yml` (manual) + `11-schedule-cleanup.yml` (weekly Sunday 03:00 UTC); always `docker prune --filter "until=Nh"`; no volume prune | `99-verify.yml` disk check; `disk-report` |
 | Memory exhaustion (OOM) | `60-docker-limits.yml` + `70-docker-limits-critical.yml` apply `mem_limit` via `docker-compose.override.local.yml`; OOM detection on the monitoring backlog | `99-verify.yml` mem check; `health-trend --trend mem` |
 | Unfiltered Docker pruning | Hard rule in `AGENTS.md`: every prune carries `--filter "until=Nh"`; volumes never pruned automatically | Code review; pre-commit shell-syntax hook |

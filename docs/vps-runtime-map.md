@@ -68,8 +68,8 @@ flowchart LR
   end
 
   subgraph vps[VPS host]
-    sshd[OpenSSH + allowlisted access]
-    ufw[UFW public firewall]
+    sshd[OpenSSH over Tailscale]
+    ufw[UFW and nftables ingress rules]
     docker[Docker Engine + Compose]
     proxy[Host reverse proxy<br/>Caddy or nginx, app-owned config]
     xray[Xray / routing backends<br/>routing project-owned]
@@ -113,10 +113,11 @@ flowchart LR
 
 | Area | Runtime objects | Installed or rendered by | Verification signal |
 |---|---|---|---|
-| SSH access | `/etc/ssh/`, `/home/deploy/.ssh/authorized_keys` | `00-bootstrap.yml`, `40-security.yml`, Vault-backed SSH helpers | direct SSH check, MaxSessions check, scoped Channel M key preserved |
-| Firewall | UFW rules, provider allowlist outside repo, Channel M non-UFW iptables exception | `40-security.yml`, `router_configuration` for Channel M exception | UFW active, public ports match `docs/ports.md`, `18057` not public |
+| SSH access | OpenSSH, pinned host keys, Tailscale | `40-security.yml`, `41-tailscale-install.yml`, `44-ssh-disable-root.yml`, Vault-backed SSH helpers | Fresh private key login, sudo and effective SSH settings |
+| Firewall | UFW, host nftables, provider rules and Channel M bridge rule | `43-tailnet-ssh-guard.yml`, `45-watchdog-push-firewall.yml`, `46-hermes-private-ssh.yml`. The routing project owns the Channel M exception. | Source and interface checks, public denial on Hermes and service-only WAN SSH on Hetzner |
 | Docker host | Docker Engine, Compose plugin, `/var/lib/docker` | bootstrap and host maintenance playbooks | Docker active, no current-boot ordering cycle; filtered cleanup only; volumes never pruned automatically |
-| Monitoring | `/usr/local/bin/vps-monitor.py`, systemd timer | `20-monitoring.yml` | 5-minute health checks and Telegram alerting |
+| Monitoring | Local host monitor and peer reachability watchdog | `20-monitoring.yml` | Five-minute local checks and one-minute external probes write server logs |
+| Security evidence | Daily VPS JSON reports and Hetzner's private router syslog receiver | `21-security-audit.yml`, `22-router-syslog.yml` | Current root-only reports and receipt of a router log marker after rotation |
 | Cleanup | `/usr/local/bin/vps-periodic-cleanup.sh`, `vps-cleanup.timer` | `11-periodic-cleanup-setup.yml` | apt/journal/docker cleanup with retention filters; no volume prune |
 | Backups | restic config/timers, app-data backup paths | `30-backup.yml` | backup timer/status checks; encrypted remote snapshots |
 | Syncthing | Syncthing service and config under deploy home | PraefectusAI host layer | public sync/discovery ports documented; Web UI loopback-only |
@@ -187,13 +188,25 @@ source adapter.
 
 ## Installed Software Versions
 
-Qualified host maintenance on 2026-11-15. The role-only machine-readable
-[software inventory](../configs/software-inventory.json) separates observed
-runtime versions, application ownership and explicit compatibility holds.
+The 2026-11-27 read-only check used private SSH on both hosts. The running
+container stack and routing versions still match the 2026-11-15 maintenance
+baseline. The [software inventory](../configs/software-inventory.json)
+records these versions by role, including the Hermes Xray compatibility hold.
 
 | Component | `vps-hetzner-prod` | `vps-hostkey-hermes` |
 |---|---|---|
-| OS family | Ubuntu 24.04 LTS | Ubuntu 22.04 LTS |
+| Ubuntu release | `24.04.4 LTS` | `22.04.5 LTS` |
+| Running kernel | `6.8.0-151-generic` | `5.15.0-204-generic` |
+| OpenSSH server | `1:9.6p1-3ubuntu13.20` | `1:8.9p1-3ubuntu0.18` |
+| Tailscale | `1.104.7` | `1.104.7` |
+| Fail2ban | `1.0.2-3ubuntu0.1` | `0.11.2-6` |
+| UFW | `0.36.2-6` | `0.36.1-4ubuntu0.1` |
+| nftables | `1.0.9-1ubuntu0.1` | `1.0.2-1ubuntu3.1` |
+| iptables | `1.8.10-3ubuntu2` | `1.8.7-1ubuntu5.2` |
+| unattended-upgrades | `2.9.1+nmu4ubuntu1` | `2.8ubuntu1` |
+| systemd | `255.4-1ubuntu8.18` | `249.11-0ubuntu3.23` |
+| rsyslog | `8.2312.0-3ubuntu9.4` | Package absent |
+| logrotate | `3.21.0-2build1` | Package absent |
 | Docker Engine | `29.9.3` | `29.9.3` |
 | Docker Compose | `5.7.1` | `5.7.1` |
 | containerd | `2.4.2` | `2.4.2` |
@@ -208,10 +221,18 @@ pins the exact qualified image digest. Configuration syntax alone is not a
 compatibility gate. Other application Caddy images and persistent BuildKit
 workers remain under their application owners and were not upgraded here.
 
+To refresh the table, read `/etc/os-release`, run `uname -r`, and query
+the installed package revisions with `dpkg-query -W` on each host. Check
+the running Docker and routing components with
+[`software-inventory.py`](../modules/software-maintenance/bin/software-inventory.py).
+Both VPS hosts use journald for the SSH audit. Hetzner also runs the router
+syslog receiver. [Audit archives](runbooks/security-audit.md) ·
+[Router firmware and package versions](https://github.com/eiler2005/ghostroute/blob/master/docs/runtime-inventory.md#router-management-baseline-reviewed-on-2026-11-27)
+
 ### Historical package baseline — 2026-06-13
 
 The table below is the older `vps-hetzner-prod` package snapshot, not current
-fleet assertions. Individual package versions were not re-audited in November.
+fleet assertions. Use the dated table above for packages rechecked in November.
 This table records only software identity and version data. It intentionally
 excludes public IPs, SSH values, provider firewall state, app tokens and live
 endpoint URLs.
@@ -268,7 +289,10 @@ flowchart TB
   loopback[127.0.0.1 only]
   absent[Must be absent on VPS]
 
-  public --> p22[22/tcp SSH allowlisted]
+  tailnet[Tailscale] --> ssh[Operator Mac to private SSH on both hosts]
+  tailnet --> syslog[Router to private Hetzner syslog]
+  public --> recovery[Hetzner forwarding-only router recovery]
+  restricted --> serviceSsh[Two service sources to Hetzner WAN SSH]
   public --> p80[80/tcp HTTP redirect / ACME]
   public --> p443[443/tcp HTTPS and host/SNI Console fallback]
   public --> p2087[2087/tcp dedicated Console listener]

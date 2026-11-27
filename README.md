@@ -12,6 +12,14 @@
 [host runtime maintenance](modules/software-maintenance/README.md) describe
 reviewed package upgrades, application-owner boundaries and rollback checks.
 
+Operators reach both VPS hosts from the approved Mac with OpenSSH over
+Tailscale. The [access standard](docs/vps-access-standard.md) lists the
+recovery routes and public exceptions. For the November hardening work, see
+the [rollout and test results](docs/journal/2026-11.md#2026-11-27--vps-and-router-access).
+The [runtime map](docs/vps-runtime-map.md#installed-software-versions) records
+installed versions. The [security audit runbook](docs/runbooks/security-audit.md)
+locates the daily VPS reports and the private router log archive.
+
 For the current fleet runtime map — including My AI Office on Hermes, Reddit
 Compass, GhostRoute Channel M/D guardrails, public/restricted listener schemes,
 software versions and read-only test diagrams — see

@@ -67,7 +67,14 @@ traffic for the reference VPS hosts.
 | `vps-external-watchdog.timer` | 1 min | Peer VPS reachability from another managed VPS | The checked host may be powered off, hung, firewalled, or unreachable before its own local monitor can report. |
 
 `21-security-audit.yml` installs a daily server-local report archive under
-`/var/log/praefectus-security-audit/`. See the [security audit runbook](runbooks/security-audit.md).
+`/var/log/praefectus-security-audit/` on each VPS. Each report summarizes
+seven days of SSH activity. Retention is 90 days.
+
+On Hetzner, `43-tailnet-ssh-guard.yml` also admits syslog from the registered
+router to the private receiver address. `22-router-syslog.yml` runs that
+receiver in its own rsyslog service and rotates its root-only files for up
+to 30 days. The router project owns the sender and the router SSH policy.
+The weekly review uses both archives. [Security audit runbook](runbooks/security-audit.md)
 
 The local monitor is the early-warning layer. It evaluates disk pressure,
 available RAM, swap usage, Docker daemon state, expected containers, high-risk

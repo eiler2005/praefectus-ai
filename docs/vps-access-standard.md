@@ -94,9 +94,10 @@ the router collector. The Home Reality structure check still reports `CRIT`
 when the JSON keys are ordered differently. Structured inspection found both
 route branches. The check and the real work-client acceptance remain follow-ups.
 
-Fail2ban is active on both hosts. Hetzner uses the native `nftables` action.
-Hermes uses `iptables-multiport` with the `nf_tables` backend. Keep the active
-jails and current bans during unrelated access changes.
+Fail2ban is active on both hosts. The SSH jail on each uses a threshold of
+three failures in ten minutes and a 24-hour ban. Hetzner uses the native
+`nftables` action. Hermes uses `iptables-multiport` with the `nf_tables`
+backend. OpenSSH separately limits authentication attempts per connection.
 
 ## Router security follow-up
 
@@ -121,7 +122,10 @@ does not advertise routes or act as an exit node.
 
 The Mac opened a new private router SSH session from a second network while
 the direct LAN route was unavailable. The independent public SSH path did
-not pass from that network.
+not pass from that network. Private SSH to Hetzner also timed out during
+that test. On returning to the home network, both private VPS health gates,
+all three router access paths and delivery to the log archive passed.
+[Dated rollout results](journal/2026-11.md#2026-11-27--vps-and-router-access)
 
 For WAN SSH retirement, confirm recovery from the intended external networks.
 The direct WAN SSH allowlist currently serves the independent Hetzner recovery

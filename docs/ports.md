@@ -1,6 +1,7 @@
 # Port map
 
-Canonical active port map across both VPS hosts, reconciled on 2026-11-13.
+Fleet port map. Workload listeners were reconciled on 2026-11-13 and
+administrative access and router logging were reviewed on 2026-11-27.
 Update when adding or removing services. SSH access coordinates remain in Vault;
 any additional Vault-defined SSH listener is not published in this table.
 
@@ -11,7 +12,8 @@ any additional Vault-defined SSH listener is not published in this table.
 The tables are a fleet-wide union, not a promise that every listener exists on
 both hosts. `port-audit` currently does not scope missing-port checks by host;
 interpret those lines against the host scope below. It also cannot establish
-provider/firewall source restrictions from bind addresses alone.
+provider/firewall source restrictions from bind addresses alone. Its listener
+comparison covers TCP. Verify the UDP syslog path with a router log marker.
 
 - Hetzner: public `80`, `443`, `2087`, Syncthing; private Console `3000`/`3001`,
   Xray `8443`/`18081`/`54321`, proxy admin `2019`, Syncthing UI `8384`, bridge
@@ -25,8 +27,9 @@ provider/firewall source restrictions from bind addresses alone.
   before Docker DNAT. The read-only health gate verifies that rule against the
   Hetzner address in Vault.
 - Hermes administrative SSH remains a listening socket for Tailscale. The host
-  firewall blocks new WAN SSH connections. Hetzner's SSH source allowlist and
-  recovery listener remain part of the routing and recovery contracts.
+  firewall blocks new WAN SSH connections. Hetzner permits its two fixed
+  service sources on the main WAN SSH listener. Its dedicated forwarding-only
+  listener provides independent router recovery. [Access standard](vps-access-standard.md)
 
 ---
 
@@ -53,6 +56,7 @@ Ports that must be reachable only from a defined source network (Docker bridge, 
 
 | Port | Protocol | Service | Source | Owner | Note |
 |---|---|---|---|---|---|
+| 514 | UDP | Router syslog archive on Hetzner | Registered router peer on `tailscale0` | PraefectusAI | rsyslog binds to the private IPv4 address. Verify delivery and rotation using the [audit runbook](runbooks/security-audit.md#router-logs-on-hetzner). |
 | 15353 | TCP+UDP | Internal DNS resolver (Unbound) | 172.22.0.0/16 (Docker bridge) | application owner | Optional; UFW rule remains for diagnostics |
 | 18057 | TCP | Channel M reverse MAX egress listener | compose Docker bridge only | router_configuration / maxtg_bridge | Internal SSH remote-forward endpoint; guarded by firewall + stale-listener watchdog; not public UFW/cloud-firewall exposure |
 | 18151 | TCP | maxtg-bridge external watchdog push receiver | production host `/32` only | `maxtg_bridge` | HMAC signatures, Hermes nftables before Docker DNAT and a matching outbound rule in the production host's cloud firewall |
