@@ -16,12 +16,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANSIBLE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VAULT_FILE="${ANSIBLE_DIR}/group_vars/all/vault.yml"
 HOST_ALIAS="${VPS_TARGET:-vps-hetzner-prod}"
-HOST_FIELD=ssh_host
+HOST_FIELD=ssh_private_host
 
-case "${VPS_SSH_ROUTE:-default}" in
-  default) ;;
+case "${VPS_SSH_ROUTE:-private}" in
+  default|public) HOST_FIELD=ssh_host ;;
   private) HOST_FIELD=ssh_private_host ;;
-  *) echo "ERROR: VPS_SSH_ROUTE must be default or private" >&2; exit 2 ;;
+  *) echo "ERROR: VPS_SSH_ROUTE must be private, public or legacy default" >&2; exit 2 ;;
 esac
 
 if [[ "${1:-}" == "--host" ]]; then

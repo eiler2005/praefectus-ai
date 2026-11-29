@@ -93,6 +93,12 @@ class SSHRouteTests(unittest.TestCase):
         result = self.ssh()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("-p\n2201\n"))
+        self.assertTrue(result.stdout.endswith(f"operator@{PRIVATE_HOST}\ntrue\n"))
+        self.assertIn("StrictHostKeyChecking=yes", result.stdout.splitlines())
+
+    def test_ssh_explicit_public_route(self):
+        result = self.ssh("public")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.endswith(f"operator@{DEFAULT_HOST}\ntrue\n"))
 
     def test_ssh_private_route_requires_host_key_checking(self):
@@ -103,10 +109,12 @@ class SSHRouteTests(unittest.TestCase):
 
     def test_ssh_missing_private_address_fails_without_public_fallback(self):
         self.write_vault(private=False)
-        result = self.ssh("private")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("ssh_private_host", result.stderr)
+        for route in (None, "private"):
+            with self.subTest(route=route):
+                result = self.ssh(route)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("ssh_private_host", result.stderr)
 
     def test_ssh_rejects_unknown_route(self):
         result = self.ssh("typo")
@@ -115,6 +123,12 @@ class SSHRouteTests(unittest.TestCase):
 
     def test_ansible_default_route(self):
         self.assert_route("default", DEFAULT_HOST, strict=False)
+
+    def test_ansible_unset_route_is_private(self):
+        self.assert_route("", PRIVATE_HOST, strict=True)
+
+    def test_ansible_public_route(self):
+        self.assert_route("public", DEFAULT_HOST, strict=False)
 
     def test_ansible_private_route_forces_host_key_checking(self):
         self.assert_route("private", PRIVATE_HOST, strict=True)

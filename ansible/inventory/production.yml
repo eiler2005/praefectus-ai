@@ -7,8 +7,8 @@ all:
   children:
     vps_targets:
       vars:
-        vps_ssh_route: "{{ lookup('ansible.builtin.env', 'VPS_SSH_ROUTE') | default('default', true) }}"
-        vps_ssh_host_field: "{{ {'default': 'ssh_host', 'private': 'ssh_private_host'}[vps_ssh_route] }}"
+        vps_ssh_route: "{{ lookup('ansible.builtin.env', 'VPS_SSH_ROUTE') | default('private', true) }}"
+        vps_ssh_host_field: "{{ {'default': 'ssh_host', 'public': 'ssh_host', 'private': 'ssh_private_host'}[vps_ssh_route] }}"
         ansible_host: "{{ lookup('ansible.builtin.pipe', inventory_dir ~ '/../scripts/vault-get.sh --host ' ~ inventory_hostname ~ ' ' ~ vps_ssh_host_field) }}"
         ansible_ssh_host_key_checking: "{{ vps_ssh_route == 'private' or (lookup('ansible.builtin.env', 'ANSIBLE_SSH_HOST_KEY_CHECKING') | default(lookup('ansible.builtin.config', 'HOST_KEY_CHECKING'), true) | bool) }}"
         ansible_user: "{{ lookup('ansible.builtin.pipe', inventory_dir ~ '/../scripts/vault-get.sh --host ' ~ inventory_hostname ~ ' ssh_user') }}"

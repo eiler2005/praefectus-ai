@@ -2,6 +2,14 @@
 
 ## Reference architecture
 
+Repository SSH helpers and Ansible use `ssh_private_host` from Vault by default
+for both Hetzner and Hermes. Connect the approved Mac to Tailscale, then use
+`./ansible/scripts/ssh-vps.sh --host <inventory-host>` or `./verify.sh` normally.
+Private access requires the pinned host key and never falls back to WAN.
+`VPS_SSH_ROUTE=public` explicitly selects the legacy public endpoint for
+owner-approved recovery/service-source use; `default` remains a legacy alias
+for that explicit override. It does not bypass host firewall restrictions.
+
 Tailscale is the administrative network for both hosts. Team-managed traffic and
 public applications have their own entrypoints. The host ingress policy scopes
 administrative OpenSSH to the approved operator Mac. OpenSSH verifies the

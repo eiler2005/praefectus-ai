@@ -78,13 +78,6 @@ def collect_live(host_alias: str) -> tuple[list[LivePort], str]:
     if not VAULT_FILE.exists():
         raise SystemExit(f"ERROR: vault not found: {VAULT_FILE}")
 
-    host = vault_ssh_value(host_alias, "ssh_host")
-    user = vault_ssh_value(host_alias, "ssh_user")
-    port = vault_ssh_value(host_alias, "ssh_port") or "22"
-    key = vault_ssh_value(host_alias, "ssh_key")
-    if not host or not user:
-        raise SystemExit(f"ERROR: SSH host/user for {host_alias} not set")
-
     sys.stderr.write(f"Collecting port data from {host_alias}...\n")
     remote = """
       echo "=== SS_TCP ==="
@@ -94,22 +87,7 @@ def collect_live(host_alias: str) -> tuple[list[LivePort], str]:
       echo "=== DOCKER_PORTS ==="
       docker ps --format "{{.Names}} {{.Ports}}" 2>/dev/null || echo "docker n/a"
     """
-    ssh_args = [
-        "ssh",
-        "-p",
-        port,
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "BatchMode=yes",
-    ]
-    if key:
-        key_path = Path(os.path.expanduser(key))
-        if key_path.exists():
-            ssh_args.extend(["-i", str(key_path)])
-    ssh_args.extend([f"{user}@{host}", remote])
+    ssh_args = [str(REPO_ROOT / "ansible/scripts/ssh-vps.sh"), "--host", host_alias, remote]
     raw = run(ssh_args)
 
     tcp = section(raw, "SS_TCP", "SS_UDP")
