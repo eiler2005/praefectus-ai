@@ -15,14 +15,30 @@ AUDIT = runpy.run_path(str(ROOT / 'modules/security-audit/bin/security-audit.py'
 
 
 class SecurityAuditTests(unittest.TestCase):
-    def test_ssh_event_categories_do_not_include_addresses(self):
-        counts = AUDIT['ssh_counts']([
+    def test_ssh_summary_preserves_coverage_and_omits_raw_messages(self):
+        messages = [
             'Accepted publickey for fixture from 192.0.2.1 port 50000 ssh2',
             'Failed password for fixture from 192.0.2.2 port 50001 ssh2',
-            'Invalid user fixture from 192.0.2.2 port 50002',
+            'Invalid user fixture from 192.0.2.2 port 50002 [preauth]',
             'Connection closed by 192.0.2.3 port 50003 [preauth]',
-        ])
-        self.assertEqual(counts, {'accepted': 1, 'rejected': 1, 'invalid_user': 1, 'preauth': 1})
+            [0, 1, 2],
+        ]
+        records = [
+            json.dumps({'MESSAGE': message, '__REALTIME_TIMESTAMP': str(timestamp * 1000000)})
+            for timestamp, message in zip((6, 2, 4, 3, 8), messages)
+        ]
+        self.assertEqual(AUDIT['summarize_ssh_journal'](iter(records)), {
+            'first_ssh_event_utc': 2,
+            'last_ssh_event_utc': 8,
+            'ssh_events': {'accepted': 1, 'rejected': 1, 'invalid_user': 1, 'preauth': 2},
+        })
+
+    def test_empty_ssh_summary_has_null_coverage(self):
+        self.assertEqual(AUDIT['summarize_ssh_journal']([]), {
+            'first_ssh_event_utc': None,
+            'last_ssh_event_utc': None,
+            'ssh_events': {'accepted': 0, 'rejected': 0, 'invalid_user': 0, 'preauth': 0},
+        })
 
     def test_exposure_fingerprint_is_stable_and_detects_drift(self):
         exposure = AUDIT['exposure']

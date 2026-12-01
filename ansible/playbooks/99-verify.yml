@@ -395,10 +395,41 @@
       no_log: true
       when: maxgram_wan_firewall_expected | default(false) | bool
 
+    - name: "Verify | check the daily security audit archive"
+      ansible.builtin.shell: |
+        set -eu
+        timer=praefectus-security-audit.timer
+        if ! systemctl is-enabled --quiet "$timer" || ! systemctl is-active --quiet "$timer"; then
+          echo 'FAIL security audit timer is disabled or inactive'
+          exit 1
+        fi
+        if systemctl is-failed --quiet praefectus-security-audit.service; then
+          echo 'FAIL most recent security audit run failed'
+          exit 1
+        fi
+        if ! report=$(find /var/log/praefectus-security-audit -maxdepth 1 -type f \
+          -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json' \
+          -user root -perm 0600 -size +0c -mmin -1560 -print -quit); then
+          echo 'FAIL could not read the security audit archive'
+          exit 1
+        fi
+        if [ -z "$report" ]; then
+          echo 'FAIL no private security audit report in the last 26 hours'
+          exit 1
+        fi
+        echo 'OK security audit timer and report freshness'
+      register: vfy_security_audit_raw
+      become: true
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: security_audit_expected | default(false) | bool
+
     - name: "verify | set host guardrail facts"
       ansible.builtin.set_fact:
         vfy_host_files_failed: "{{ 'MISSING ' in (vfy_host_files_raw.stdout | default('')) }}"
         vfy_systemd_timers_failed: "{{ 'FAIL ' in (vfy_systemd_timers_raw.stdout | default('')) }}"
+        vfy_security_audit_failed: "{{ (security_audit_expected | default(false) | bool) and (vfy_security_audit_raw.rc | default(1) != 0) }}"
         vfy_private_ssh_failed: >-
           {{ 'FAIL ' in (vfy_private_ssh_raw.stdout | default(''))
              or 'FAIL ' in (vfy_wan_ssh_raw.stdout | default('')) }}
@@ -433,6 +464,7 @@
           - "{{ vfy_host_files_raw.stdout_lines | default([]) }}"
           - "Systemd timers:"
           - "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
+          - "Security audit: {{ vfy_security_audit_raw.stdout | default('n/a', true) }}"
           - "Restricted TCP listeners:"
           - "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
           - "Private SSH policy: {{ (vfy_private_ssh_raw.stdout_lines | default([])) + (vfy_wan_ssh_raw.stdout_lines | default([])) }}"
@@ -449,6 +481,7 @@
                         or 'active' not in (vfy_docker_raw.stdout | default(''))
                         or vfy_host_files_failed | bool
                         or vfy_systemd_timers_failed | bool
+                         or vfy_security_audit_failed | bool
                          or vfy_private_ssh_failed | bool
                          or vfy_maxgram_wan_failed | bool
                         or vfy_restricted_listeners_failed | bool)
@@ -471,6 +504,7 @@
           running_containers: "{{ vfy_containers_raw.stdout_lines | default([]) }}"
           host_files: "{{ vfy_host_files_raw.stdout_lines | default([]) }}"
           systemd_timers: "{{ vfy_systemd_timers_raw.stdout_lines | default([]) }}"
+          security_audit: "{{ vfy_security_audit_raw.stdout | default('n/a', true) }}"
           restricted_tcp_listeners: "{{ vfy_restricted_listeners_raw.stdout_lines | default([]) }}"
           private_ssh_policy: "{{ (vfy_private_ssh_raw.stdout_lines | default([])) + (vfy_wan_ssh_raw.stdout_lines | default([])) }}"
           maxgram_wan_firewall: "{{ 'fail' if vfy_maxgram_wan_failed | bool else ('ok' if maxgram_wan_firewall_expected | default(false) | bool else 'n/a') }}"
@@ -547,6 +581,10 @@
           {{ vfy_systemd_timers_raw.stdout | trim | default('n/a') }}
           ```
 
+          ## Security audit archive
+
+          {{ vfy_security_audit_raw.stdout | default('n/a', true) }}
+
           ## Restricted TCP listeners
 
           ```
@@ -558,6 +596,11 @@
       delegate_to: localhost
       become: false
       check_mode: false
+
+    - name: "Verify | fail if the daily security audit is unhealthy"
+      ansible.builtin.fail:
+        msg: "CRITICAL: daily security audit failed verification. See the security audit section in the health report."
+      when: vfy_security_audit_failed | bool
 
     - name: "verify | fail if private SSH policy drifted"
       ansible.builtin.fail:

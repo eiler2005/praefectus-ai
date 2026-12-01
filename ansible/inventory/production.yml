@@ -16,6 +16,8 @@ all:
         ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.pipe', inventory_dir ~ '/../scripts/vault-get.sh --host ' ~ inventory_hostname ~ ' ssh_key') | default('~/.ssh/id_rsa', true) }}"
       children:
         vps:
+          vars:
+            security_audit_expected: true
           hosts:
             vps-hetzner-prod:
               vps_display_name: hetzner-routing-app-host

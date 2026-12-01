@@ -11,6 +11,9 @@ Each managed VPS saves one root-only JSON report per UTC day under
 captures the previous seven days of SSH events, Fail2ban status, and changes
 in listeners and Docker publications. Reports are retained for 90 days.
 The archive works while the Mac is offline and requires no Telegram credentials.
+The host health gate checks that the timer is enabled and active, that the last
+service run did not fail, and that a private report was written in the last
+26 hours. A failed check appears in both local health reports.
 
 ```bash
 # From a private SSH session on the VPS
@@ -30,6 +33,15 @@ when investigating an incident. Daily reports cover overlapping windows.
 
 Install or update the archive with `ansible/playbooks/21-security-audit.yml`
 through private SSH. Preview with `--check --diff`, then apply one host at a time.
+The playbook starts a collection before returning. Verify the newest report
+and run `./verify.sh --limit <inventory-host>` from the control machine.
+
+The collector requests only the SSH journal message and journal metadata. It
+allows up to two minutes for the journal query and publishes the JSON only
+after all checks finish. If collection fails, inspect the service journal and
+review the original SSH records for the affected dates while they are retained.
+After recovery, resume the archive at the current date and record missed dates
+in the review. Listener and Docker snapshots describe the time of collection.
 
 ## Router logs on Hetzner
 
@@ -116,6 +128,11 @@ on continuous collection. The bootstrap snapshot has separate manual retention.
    and changes. Preserve logs and follow the [incident runbook](security-incident.md)
    if an authorized key changes unexpectedly, a login cannot be attributed,
    or a protected service is unexpectedly reachable.
+6. Review public HTTP access logs with the application or routing owner. Record
+   the covered edge, time window, response statuses and missing log sources.
+   Confirm HTTP access logging at the layer that terminates HTTP when the
+   front proxy only records TCP/TLS events. Use provider traffic graphs or
+   security events for a suspected volumetric attack.
 
 Run the read-only collector from the control machine to save a sanitized report
 for both reference hosts. It uses the pinned private SSH route, records SSH

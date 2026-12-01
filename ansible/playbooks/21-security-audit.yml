@@ -25,7 +25,7 @@
           [Service]
           Type=oneshot
           ExecStart=/usr/bin/python3 /usr/local/bin/praefectus-security-audit.py --archive
-          TimeoutStartSec=2min
+          TimeoutStartSec=3min
           LogsDirectory=praefectus-security-audit
           LogsDirectoryMode=0700
           UMask=0077

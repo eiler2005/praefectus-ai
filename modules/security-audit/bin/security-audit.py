@@ -2,7 +2,6 @@
 """Collect sanitized SSH and network exposure summaries over private SSH."""
 
 import argparse
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -24,14 +23,26 @@ SSH_EVENTS = {
 HOSTS = ('vps-hostkey-hermes', 'vps-hetzner-prod')
 SERVER_ARCHIVE = Path('/var/log/praefectus-security-audit')
 ARCHIVE_RETENTION_DAYS = 90
+JOURNAL_TIMEOUT_SECONDS = 120
 
 
-def ssh_counts(messages):
-    counts = Counter({event: 0 for event in SSH_EVENTS})
-    for message in messages:
-        for event, pattern in SSH_EVENTS.items():
-            counts[event] += bool(pattern.search(message))
-    return dict(counts)
+def summarize_ssh_journal(lines):
+    counts = dict.fromkeys(SSH_EVENTS, 0)
+    first = last = None
+    for line in lines:
+        record = json.loads(line)
+        timestamp = int(record['__REALTIME_TIMESTAMP']) // 1000000
+        first = timestamp if first is None else min(first, timestamp)
+        last = timestamp if last is None else max(last, timestamp)
+        message = record.get('MESSAGE')
+        if isinstance(message, str):
+            for event, pattern in SSH_EVENTS.items():
+                counts[event] += bool(pattern.search(message))
+    return {
+        'first_ssh_event_utc': first,
+        'last_ssh_event_utc': last,
+        'ssh_events': counts,
+    }
 
 
 def exposure(lines):
@@ -42,25 +53,23 @@ def exposure(lines):
     }
 
 
-def command_output(*command):
-    return subprocess.run(command, capture_output=True, text=True, check=True, timeout=35).stdout
+def command_output(*command, timeout=15):
+    return subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout).stdout
 
 
 def collect(days):
     journal = command_output(
         'journalctl', '--since', f'{days} days ago', '--no-pager', '--quiet',
-        '-o', 'json', '-t', 'sshd', '-t', 'sshd-session', '-t', 'sshd-auth',
+        '-o', 'json', '--output-fields=MESSAGE', '-t', 'sshd', '-t', 'sshd-session', '-t', 'sshd-auth',
+        timeout=JOURNAL_TIMEOUT_SECONDS,
     )
-    records = [json.loads(line) for line in journal.splitlines()]
-    timestamps = [int(record['__REALTIME_TIMESTAMP']) // 1000000 for record in records]
+    ssh = summarize_ssh_journal(journal.splitlines())
     jail = subprocess.run(['fail2ban-client', 'status', 'sshd'], capture_output=True, timeout=10)
     listeners = command_output('ss', '-H', '-lntu')
     published = command_output('docker', 'ps', '--format', '{{.Ports}}')
     return {
         'days': days,
-        'first_ssh_event_utc': min(timestamps, default=None),
-        'last_ssh_event_utc': max(timestamps, default=None),
-        'ssh_events': ssh_counts(record['MESSAGE'] for record in records if isinstance(record.get('MESSAGE'), str)),
+        **ssh,
         'fail2ban_sshd_active': jail.returncode == 0,
         'listeners': exposure(f'{fields[0]} {fields[4]}' for line in listeners.splitlines()
                               if len(fields := line.split()) >= 5),
@@ -76,7 +85,7 @@ def collect_hosts(root, hosts, days):
             result = subprocess.run(
                 [root / 'ansible/scripts/ssh-vps.sh', '--host', host, f'sudo -n python3 - --remote --days {days}'],
                 input=Path(__file__).read_text(), capture_output=True, text=True, check=True,
-                timeout=90, env={**os.environ, 'VPS_SSH_ROUTE': 'private'},
+                timeout=210, env={**os.environ, 'VPS_SSH_ROUTE': 'private'},
             )
             report[host] = json.loads(result.stdout)
         except (subprocess.SubprocessError, json.JSONDecodeError):
