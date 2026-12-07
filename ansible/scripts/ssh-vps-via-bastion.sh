@@ -57,10 +57,12 @@ SSH_OPTS=(
   -o ControlMaster=no
   -o ControlPath=none
   -o BatchMode=yes
+  -o StrictHostKeyChecking=yes
+  -o ForwardAgent=no
   -o ConnectTimeout=20
   -o ConnectionAttempts=1
   -o ServerAliveInterval=15
-  -o "ProxyCommand=ssh -p ${VPS_BASTION_PORT} -o BatchMode=yes -o ConnectTimeout=${VPS_BASTION_CONNECT_TIMEOUT} -W %h:%p ${VPS_BASTION_USER}@${VPS_BASTION_HOST}"
+  -o "ProxyCommand=ssh -p ${VPS_BASTION_PORT} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=${VPS_BASTION_CONNECT_TIMEOUT} -W %h:%p ${VPS_BASTION_USER}@${VPS_BASTION_HOST}"
 )
 
 if [[ -n "${VPS_KEY}" ]]; then

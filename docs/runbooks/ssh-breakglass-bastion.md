@@ -1,5 +1,24 @@
 # Runbook: SSH break-glass via bastion
 
+Preinstall the independently verified host key for the public and private
+destinations and for every bastion in the operator's OpenSSH trust store. The
+Ansible inventory and the direct and bastion helpers require host-key
+verification on both hops. If verification fails, compare the pinned key
+against the provider console or an already authenticated session before
+updating the trust store.
+
+The [stock SSH KEX drop-in](../../ansible/files/ssh-hybrid-kex.conf) restricts
+stock Ubuntu management SSH to the hybrid SNTRUP/X25519 spelling supported by
+both managed releases. Qualify each stock listener independently. Before
+installing the drop-in, prove a fresh connection with the exact KEX, test the
+other route to the router, and check remaining stock SSH clients, including
+the Console loopback and Channel M outer transport where applicable. Keep an
+authenticated shell and arm a timed rollback that removes only this drop-in
+and reloads the daemon. Verify `sshd -t`, effective `sshd -T -C` and a fresh
+management session. Verify that a client offering only classic Curve25519 is
+rejected before cancelling the rollback. This policy leaves stock host
+signatures and the separate composite listeners as configured.
+
 For everyday administration, connect Tailscale on the approved Mac and open
 a fresh, host-key-pinned SSH session from the repository root.
 

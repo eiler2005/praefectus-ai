@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- Require preverified SSH host keys for all Ansible routes and CLI bastions.
+  Enforce hybrid-only exchange on both stock SSH listeners and verify that
+  clients offering only classical X25519 are rejected.
+- Confirm Tailscale 1.106.4 on both managed VPS nodes and observe fresh
+  hybrid ML-KEM-768 handshakes from the upgraded operator Mac.
+
 ### Added
 - Registered the `maxtg_bridge` external watchdog: `maxtg-watchdog` container and `/opt/maxtg-watchdog` on the Hermes host, `maxtg-watchdog-push.timer` on the production host, ports `18140` (private status API) and `18151` (restricted push receiver), and the firewall rules that connect the two hosts. Also added the previously unlisted `deploy-bridge-1` container to the production host's expected set.
 

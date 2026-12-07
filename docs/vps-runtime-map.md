@@ -192,13 +192,14 @@ The 2026-11-27 read-only check used private SSH on both hosts. The running
 container stack and routing versions still match the 2026-11-15 maintenance
 baseline. The [software inventory](../configs/software-inventory.json)
 records these versions by role, including the Hermes Xray compatibility hold.
+Tailscale was checked again on 2026-12-07 on both managed hosts.
 
 | Component | `vps-hetzner-prod` | `vps-hostkey-hermes` |
 |---|---|---|
 | Ubuntu release | `24.04.4 LTS` | `22.04.5 LTS` |
 | Running kernel | `6.8.0-151-generic` | `5.15.0-204-generic` |
 | OpenSSH server | `1:9.6p1-3ubuntu13.20` | `1:8.9p1-3ubuntu0.18` |
-| Tailscale | `1.104.7` | `1.104.7` |
+| Tailscale | `1.106.4` | `1.106.4` |
 | Fail2ban | `1.0.2-3ubuntu0.1` | `0.11.2-6` |
 | UFW | `0.36.2-6` | `0.36.1-4ubuntu0.1` |
 | nftables | `1.0.9-1ubuntu0.1` | `1.0.2-1ubuntu3.1` |

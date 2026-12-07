@@ -52,10 +52,8 @@ if [[ "${1:-}" == "--print-host" ]]; then
   exit 0
 fi
 
-SSH_OPTS=(-p "${VPS_PORT:-22}" -o ConnectTimeout=10 -o ServerAliveInterval=15)
-if [[ "${HOST_FIELD}" == ssh_private_host ]]; then
-  SSH_OPTS+=(-o StrictHostKeyChecking=yes)
-fi
+SSH_OPTS=(-p "${VPS_PORT:-22}" -o ConnectTimeout=10 -o ServerAliveInterval=15
+  -o StrictHostKeyChecking=yes -o ForwardAgent=no)
 if [[ -n "${VPS_KEY}" ]]; then
   VPS_KEY="${VPS_KEY/#\~/${HOME}}"
   if [[ -f "${VPS_KEY}" ]]; then

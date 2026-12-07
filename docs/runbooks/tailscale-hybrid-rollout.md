@@ -7,6 +7,12 @@ not prove that a particular pair has upgraded. The SSH session across that
 network separately negotiates its own exchange and host authentication.
 [Tailscale protocol update](https://tailscale.com/blog/pqc-key-exchange)
 
+On 2026-12-07 both managed VPS nodes reported 1.106.4 and were running.
+From the upgraded Mac App Store client, fresh connectivity to both VPS nodes
+passed and `tailscale status --json` showed `Protocol: wg-v1-ts-pqh-v1`
+for both peers. Record that protocol for each pair under review.
+[Tailscale 1.106.4 release notes](https://tailscale.com/changelog)
+
 ## Qualify one node
 
 1. Establish a fresh administrative session on a path independent of the target
