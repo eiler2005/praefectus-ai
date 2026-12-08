@@ -11,6 +11,11 @@ Each managed VPS saves one root-only JSON report per UTC day under
 captures the previous seven days of SSH events, Fail2ban status, and changes
 in listeners and Docker publications. Reports are retained for 90 days.
 The archive works while the Mac is offline and requires no Telegram credentials.
+The same report records the installed and candidate OpenSSH and Tailscale
+versions from the local APT index and the pending-reboot marker. The collector
+does not refresh indexes or install packages. Review candidate versions against
+current vendor security notices and check index freshness before drawing a
+patch-status conclusion.
 The host health gate checks that the timer is enabled and active, that the last
 service run did not fail, and that a private report was written in the last
 26 hours. A failed check appears in both local health reports.

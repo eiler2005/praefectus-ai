@@ -15,6 +15,22 @@ AUDIT = runpy.run_path(str(ROOT / 'modules/security-audit/bin/security-audit.py'
 
 
 class SecurityAuditTests(unittest.TestCase):
+    def test_package_status_records_versions_and_distinguishes_unavailable_policy(self):
+        read_status = AUDIT['package_status']
+        with patch.object(read_status.__globals__['subprocess'], 'run') as command:
+            command.return_value.stdout = (
+                'openssh-server:\n  Installed: 1:9.6p1-1\n  Candidate: 1:9.6p1-2\n'
+                'tailscale:\n  Installed: 1.106.4\n  Candidate: (none)\n'
+            )
+            result = read_status()
+            self.assertTrue(result['apt_policy_available'])
+            self.assertEqual(result['packages']['openssh-server'],
+                             {'installed': '1:9.6p1-1', 'candidate': '1:9.6p1-2'})
+            self.assertEqual(result['packages']['tailscale'],
+                             {'installed': '1.106.4', 'candidate': None})
+            command.side_effect = FileNotFoundError()
+            self.assertFalse(read_status()['apt_policy_available'])
+
     def test_ssh_summary_preserves_coverage_and_omits_raw_messages(self):
         messages = [
             'Accepted publickey for fixture from 192.0.2.1 port 50000 ssh2',

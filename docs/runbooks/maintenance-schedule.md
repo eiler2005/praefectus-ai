@@ -89,6 +89,12 @@ verify public exceptions quarterly. The operator owns each review and records
 results privately. Repeat the relevant checks after changes to SSH, routing
 or Docker publishing. See the [security audit runbook](security-audit.md).
 
+Deferred at the operator's request: separate routine automation identities
+and scoped elevation from operator and recovery access. In the same work,
+avoid passing the full decrypted Vault to a child process when resolving an
+individual inventory field. Qualify new automation access one host at a time
+before changing privileges or removing an existing identity.
+
 ---
 
 ## Monthly — manual

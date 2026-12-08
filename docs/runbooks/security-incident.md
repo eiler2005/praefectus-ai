@@ -56,6 +56,14 @@ within the incident scope. Preserve access to encrypted recovery snapshots
 during rotation and test restore access. Verify replacement access before
 removing a legitimate operator's last key.
 
+Revoking an SSH key prevents subsequent authentication. Existing sessions and
+forwarded channels can continue, including sessions moved into their own scope
+by PAM. Identify the affected session from authentication and connection
+evidence, close it individually, and recheck both the socket and the session
+while keeping independent recovery access. In a drill use a separate loopback
+listener and a disposable key. Prove a new connection fails after revocation
+and that the old session closes after targeted termination.
+
 ## 3. Recover and validate
 
 For root-level compromise or uncertain host integrity, rebuild from a trusted

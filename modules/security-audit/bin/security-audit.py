@@ -24,6 +24,7 @@ HOSTS = ('vps-hostkey-hermes', 'vps-hetzner-prod')
 SERVER_ARCHIVE = Path('/var/log/praefectus-security-audit')
 ARCHIVE_RETENTION_DAYS = 90
 JOURNAL_TIMEOUT_SECONDS = 120
+SECURITY_PACKAGES = ('openssh-server', 'openssh-client', 'openssh-sftp-server', 'tailscale')
 
 
 def summarize_ssh_journal(lines):
@@ -57,6 +58,28 @@ def command_output(*command, timeout=15):
     return subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout).stdout
 
 
+def package_status():
+    packages = {name: {'installed': None, 'candidate': None} for name in SECURITY_PACKAGES}
+    try:
+        policy = subprocess.run(
+            ('apt-cache', 'policy', *SECURITY_PACKAGES), capture_output=True, text=True,
+            check=True, timeout=15, env={**os.environ, 'LC_ALL': 'C'},
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {'packages': packages, 'apt_policy_available': False}
+
+    entry = None
+    for line in policy.splitlines():
+        if not line.startswith(' '):
+            entry = packages.get(line.removesuffix(':'))
+        elif entry is not None:
+            match = re.fullmatch(r'\s+(Installed|Candidate):\s+(\S+)', line)
+            if match:
+                field, version = match.groups()
+                entry[field.lower()] = version if version != '(none)' else None
+    return {'packages': packages, 'apt_policy_available': True}
+
+
 def collect(days):
     journal = command_output(
         'journalctl', '--since', f'{days} days ago', '--no-pager', '--quiet',
@@ -71,6 +94,8 @@ def collect(days):
         'days': days,
         **ssh,
         'fail2ban_sshd_active': jail.returncode == 0,
+        'package_security': package_status(),
+        'reboot_required': Path('/run/reboot-required').exists(),
         'listeners': exposure(f'{fields[0]} {fields[4]}' for line in listeners.splitlines()
                               if len(fields := line.split()) >= 5),
         'docker_publishes': exposure(port.strip() for line in published.splitlines()

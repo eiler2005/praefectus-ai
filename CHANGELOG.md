@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+- Add installed and candidate OpenSSH and Tailscale versions and the reboot
+  marker to daily security audit reports. Document how to verify SSH key
+  revocation and terminate an already established session.
 - Require preverified SSH host keys for all Ansible routes and CLI bastions.
   Enforce hybrid-only exchange on both stock SSH listeners and verify that
   clients offering only classical X25519 are rejected.
