@@ -13,6 +13,13 @@ Check the source scope, authenticated local archive and isolated cloud
 restore before retiring a working recovery set. Record incomplete database
 coverage and any failed verification against that specific archive.
 
+For SSH, VPN or post-quantum migration work, back up only the configuration,
+encrypted secrets, trust material and service definitions needed to restore
+that access. Do not copy unrelated application databases, market-data or
+analytics history, caches, or logs by default. Back up application data
+separately only when its recovery is explicitly in scope. Review the input
+list before creating temporary database snapshots.
+
 An upload receipt and an object listing establish that encrypted objects are
 present. A download cap can still block a restore. In that case retain the
 last verified recovery set until a later download and restore check passes.
