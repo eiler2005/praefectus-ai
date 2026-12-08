@@ -4,13 +4,28 @@ Read [ownership](../ownership-matrix.md) and [security](../../SECURITY.md) first
 This procedure creates a recovery backup without stopping applications or
 changing their configuration. It is a file/data backup, not a bootable disk image.
 
-## Current bucket policy after the operator's follow-up
+## Daily backups and independent recovery sets
+
+The canonical primary VPS repository remains the target of the daily timer.
+For a manual refresh, keep the new recovery set separate from the daily
+repository and record the precise archive and snapshot in a private receipt.
+Check the source scope, authenticated local archive and isolated cloud
+restore before retiring a working recovery set. Record incomplete database
+coverage and any failed verification against that specific archive.
+
+An upload receipt and an object listing establish that encrypted objects are
+present. A download cap can still block a restore. In that case retain the
+last verified recovery set until a later download and restore check passes.
+Review the individual daily retention policies before forgetting snapshots.
+[Backblaze data caps](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts)
+
+## November recovery repository consolidation
 
 On 2026-11-15 the operator explicitly requested deletion of **both** previous
 repositories, including Hermes, leaving only the fresh Hetzner backup. This
 supersedes the initial plan to retain 21 historical Hetzner snapshots.
 
-The bucket now contains only `vps-hetzner-prod/`: an independent encrypted
+At the end of the consolidation the bucket held `vps-hetzner-prod/`: an independent encrypted
 repository uploaded from the verified Mac copy (15 objects, 174,605,253 bytes).
 Its sole snapshot is `db645122`, with original source ID `185637d6`.
 All encrypted object sizes and SHA-1 checksums matched B2 upload responses and
@@ -20,8 +35,8 @@ full-data/restore/SQLite checks remain applicable to the identical repository.
 
 Only after validating the new prefix were all versions under `vps-prod/` and
 `vps-hostkey-hermes/` deleted. This was explicit whole-repository retirement,
-not deletion of shared packs inside a repository still in use. The independent
-Mac repository and its verification receipt remain available.
+not deletion of shared packs inside a repository still in use. An independent
+Mac repository and its verification receipt were retained at the time.
 
 Hetzner's `/etc/restic/env` now points to the canonical `vps-hetzner-prod`
 prefix; its daily timer remains enabled with the narrower legacy source scope.
@@ -117,10 +132,11 @@ recovery copy. An encrypted Mac repository does not solve loss of that password.
 The daily legacy job's input scope is unchanged by a manual refresh; restore by the explicit
 verified snapshot ID/tag rather than an unqualified `latest` after later timer runs.
 
-For the verified November Mac copy, an isolated restore can be started with:
+For an available local Mac copy, use the repository path and snapshot ID
+from its private verification receipt. Start the isolated restore with:
 
 ```bash
-restic -r ~/vps-backups/hetzner/2026-11-15/restic restore db645122 \
+restic -r <local-restic-repository> restore <verified-snapshot-id> \
   --target <isolated-directory> --verify
 ```
 
