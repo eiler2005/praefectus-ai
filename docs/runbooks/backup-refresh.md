@@ -26,6 +26,37 @@ last verified recovery set until a later download and restore check passes.
 Review the individual daily retention policies before forgetting snapshots.
 [Backblaze data caps](https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts)
 
+### Reclaim space after retiring a snapshot
+
+`restic forget` removes the selected restore point. Run `prune` separately
+to reclaim space from data no remaining snapshot references. Use the same
+repository for every command below. Do not prune an independent recovery
+repository as part of this procedure.
+
+```sh
+restic snapshots --json
+restic prune --max-unused 0 --dry-run
+restic check
+restic prune --max-unused 0
+restic snapshots --json
+restic check
+```
+
+Save both snapshot lists privately and confirm every pre-prune ID is still
+present. Review the dry-run's repack size against the download cap before
+applying it. Restic reads and rewrites partly used packs to recover the
+unused space. If bandwidth is constrained, use `--max-repack-size 0` for
+both the preview and the actual prune to leave partly used packs in place.
+Use Restic's repository lock and do not delete objects directly in cloud
+storage. The default `check` verifies repository structure and references,
+not the contents of every data pack or a full restore.
+[Restic prune documentation](https://restic.readthedocs.io/en/stable/060_forget.html)
+
+To confirm cloud space was reclaimed, compare the live object listing with
+the provider's version listing for the same repository prefix. Older object
+versions may count toward storage even when they are not in the live listing.
+[Backblaze file versions](https://www.backblaze.com/docs/cloud-storage-file-versions)
+
 ## November recovery repository consolidation
 
 On 2026-11-15 the operator explicitly requested deletion of **both** previous
