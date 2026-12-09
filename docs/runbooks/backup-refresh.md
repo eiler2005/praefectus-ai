@@ -4,6 +4,19 @@ Read [ownership](../ownership-matrix.md) and [security](../../SECURITY.md) first
 This procedure creates a recovery backup without stopping applications or
 changing their configuration. It is a file/data backup, not a bootable disk image.
 
+## Recovery coverage
+
+| Recovery target | How it is backed up | Latest recorded verification |
+|---|---|---|
+| Primary VPS, daily | Restic timer for the configured legacy paths | On 9 December 2026 the repository passed a structural check after pruning. All 11 retained snapshot IDs were present. |
+| Primary VPS, manual | Encrypted configuration archive and a separate consistent Console SQLite snapshot | Both cloud archives were downloaded and their SHA-256 hashes matched on 8 December. |
+| Router and Mac recovery material | GhostRoute owns the encrypted router configuration, storage and control-machine recovery bundle | Authenticated local decryption and configuration hashes checked. The cloud snapshot was listed. |
+| Hermes, manual | Encrypted host settings, PostgreSQL and Redis dumps. One application SQLite snapshot was also retained in the December refresh. | Local decryption checked. Cloud upload receipts and object metadata recorded. The scheduled job is disabled in inventory. |
+
+For a restore, select the receipt for the affected component. The scheduled
+job's path list and each manual archive's manifest define their respective
+coverage. Application owners manage additional data recovery requirements.
+
 ## Daily backups and independent recovery sets
 
 The canonical primary VPS repository remains the target of the daily timer.
@@ -65,7 +78,7 @@ supersedes the initial plan to retain 21 historical Hetzner snapshots.
 
 At the end of the consolidation the bucket held `vps-hetzner-prod/`: an independent encrypted
 repository uploaded from the verified Mac copy (15 objects, 174,605,253 bytes).
-Its sole snapshot is `db645122`, with original source ID `185637d6`.
+At that time the sole snapshot was `db645122`, with original source ID `185637d6`.
 All encrypted object sizes and SHA-1 checksums matched B2 upload responses and
 a subsequent version listing. Cloud download verification remains subject to
 the account's `download_cap_exceeded` limit; no cap was raised. The local
@@ -80,8 +93,7 @@ Hetzner's `/etc/restic/env` now points to the canonical `vps-hetzner-prod`
 prefix; its daily timer remains enabled with the narrower legacy source scope.
 Hermes backup scheduling is disabled, and inventory sets `backup_enabled: false`.
 `30-backup.yml` ends that host before setup, init or run tasks, even with tags.
-Hermes has no retained B2 recovery history in this bucket. Re-enabling backups
-requires an explicit operator decision and a reviewed deployment/restore test.
+The November cleanup retired the previous Hermes repository. Enabling a scheduled Hermes backup requires a reviewed scope and an operator decision.
 Application data on the VPS hosts was not removed or changed.
 
 ## Existing backup contract
@@ -100,7 +112,7 @@ scripts, monitor state and the SSH user's access/configuration directories.
 Credentials and application configuration belong only in the encrypted backup.
 Container inspection, package inventory and image references support recovery;
 Docker image layers, the OS disk and provider settings are not included.
-Hermes and its pending backup-scope deployment are outside this procedure.
+The procedure below applies to the primary VPS manual refresh.
 
 ## Create and verify before deleting
 
@@ -148,8 +160,7 @@ and Mac copy consume cloud reads. During the November refresh, the full cloud
 and local checks passed, but B2 returned HTTP 403 `download_cap_exceeded` on
 the additional post-prune check. The post-prune snapshot listing had already
 confirmed the new snapshot, removal of the selected old ID and preservation of
-the other 21. Re-run cloud `restic check` after the cap resets or the operator
-changes it; do not claim that blocked check passed. Account caps were not changed.
+the other 21. The coverage table above records the subsequent December check. Account caps were not changed.
 See [Backblaze's download error codes](https://www.backblaze.com/apidocs/b2-download-file-by-name).
 
 ## Restore contract and limits

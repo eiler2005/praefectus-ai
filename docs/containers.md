@@ -74,7 +74,7 @@ The live state root is
 and `private/` below it. The old top-level `state` and `private` paths do not
 exist. Inventory retains this root as candidate backup scope, but the operator
 retired Hermes B2 history and disabled its backup schedule on 2026-11-15.
-No current B2 recovery coverage is claimed. Host actions remain monitoring, port auditing, approved backups
+The manual host recovery set has a separate [coverage record](runbooks/backup-refresh.md#recovery-coverage). Host actions include monitoring, port auditing, approved backups
 and host-level cleanup. Do not run `docker compose` commands, use `chown -R`, prune
 volumes, or inspect application secrets from PraefectusAI.
 
@@ -143,8 +143,7 @@ The historical LightRAG graph OOMed below `2304m`. This is not the live
 ## Cheap Intelligence digest on Hermes
 
 These containers are owned by `AiNativeBook_Draft_26/services/digest-service` and
-deployed from its `deploy/hermes-stack/` source. PraefectusAI monitors and backs
-up the stack but does not edit its base Compose file.
+deployed from its `deploy/hermes-stack/` source. PraefectusAI monitors the stack. The application owner maintains its Compose files. The [coverage record](runbooks/backup-refresh.md#recovery-coverage) describes the manual database backup.
 
 | Container | Owner | Ports | Data | Healthcheck / recovery |
 |---|---|---|---|---|

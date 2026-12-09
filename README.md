@@ -30,10 +30,10 @@ containers; Hermes has 25 app/routing containers plus a separate BuildKit
 builder. The Hetzner OpenClaw-era runtime is retired and archived. See the runtime
 map for observed state, deployment drift and backup coverage; inventory changes
 do not imply deployment. Monitoring was reconciled on 2026-11-15 (5/25
-expected containers, Docker healthchecks, maintenance-aware restart deltas);
-B2 now retains only the verified Hetzner recovery copy, with an independent
-encrypted Mac copy. Hermes B2 backups were retired and disabled by the operator
-on 2026-11-15; see [backup policy and restore](docs/runbooks/backup-refresh.md).
+expected containers, Docker healthchecks, maintenance-aware restart deltas).
+The primary VPS has a daily Restic schedule. Separate encrypted recovery sets
+cover the router, Mac recovery material and both VPS roles. The Hermes set was
+captured manually. See [backup scope and verification](docs/runbooks/backup-refresh.md#recovery-coverage).
 
 PraefectusAI is a digital infrastructure administrator powered by an LLM agent. It operates your Linux VPS under an explicit mandate — narrow scope, deterministic actions, faithful reports back. The repo is its employment contract: the rules it follows, the skills it can use, the boundaries it must not cross, and the journal of everything it has done in your name.
 
@@ -59,7 +59,7 @@ PraefectusAI is your AI sysadmin. It works for you 24/7. It costs you nothing (M
 |---|---|---|
 | every 5 minutes | Health check on disk, memory, swap, load, container restarts and current-boot Docker ordering cycles. Telegram delivery requires configured credentials. | You learn about a problem before your users do. |
 | every Sunday 03:00 UTC | Cleanup of apt cache, `journalctl` (capped at 14 d / 500 MB), stopped containers older than 72h and images/build cache older than 168h. **Volumes are never automatically pruned.** Tagged images used by periodic jobs or rollback need explicit retention review. | Disk growth stays bounded when the deployed retention policy matches the workloads. |
-| every day 02:00 UTC | Encrypted backup of your application data to Backblaze B2 via `restic`. The password is yours alone. | If the VPS dies tomorrow, you lose hours, not weeks. |
+| every day 02:00 UTC | The primary VPS timer writes an encrypted Restic snapshot of its configured paths to B2. | Use the coverage table to select a restore point. |
 
 You wake up to a green status. Or to a Telegram message that already tells you what's wrong and where to look.
 
@@ -149,7 +149,7 @@ The actual hands-on work — what runs on your VPS in your name, with the playbo
 - **Schedules a weekly cleanup** — same safe operations as above, run autonomously every Sunday at 03:00 UTC via systemd timer. Output captured to `/var/log/vps-weekly-cleanup.log`. ([`11-schedule-cleanup.yml`](ansible/playbooks/11-schedule-cleanup.yml))
 - **Caps container resources** — uses host-owned overrides and `docker update` where supported, without editing app Compose files. The bundled [`60`](ansible/playbooks/60-docker-limits.yml) / [`70`](ansible/playbooks/70-docker-limits-critical.yml) policies target retired OpenClaw-era workloads and require explicit `legacy_workloads_enabled=true` after owner-approved recovery; live Hermes apps own their resource limits.
 - **Hardens SSH and patches the OS** — `fail2ban` sshd jail (24 h ban after 3 retries), `unattended-upgrades` for `-security` only (no reboots), sshd `MaxSessions` enforcement. ([`40-security.yml`](ansible/playbooks/40-security.yml))
-- **Backs up application data** — daily encrypted snapshot to Backblaze B2 via `restic`. Operator holds the encryption password; even the agent can't read its own backups. ([`30-backup.yml`](ansible/playbooks/30-backup.yml))
+- **Backs up configured paths** — the primary VPS takes daily encrypted Restic snapshots. The operator holds the recovery credentials. ([`30-backup.yml`](ansible/playbooks/30-backup.yml))
 - **Watches health every 5 minutes** — disk, memory, swap, load, recent OOMs, container memory pressure, and restart counts; a separate 1-minute external watchdog checks cross-host reachability. Telegram alert on the first amber. ([`20-monitoring.yml`](ansible/playbooks/20-monitoring.yml))
 - **Runs a read-only health gate on demand** — disk, memory, swap, load, Docker daemon, container status, UFW, restart counts, app dirs, host guardrail files, systemd timers, and restricted TCP listeners. Structured JSON for trends; markdown summary for humans. ([`99-verify.yml`](ansible/playbooks/99-verify.yml))
 - **Detects drift over time** — reads N recent reports, surfaces slow regressions in disk / memory / swap / restart counts. ([`health-trend`](modules/health-trends/bin/health-trend))

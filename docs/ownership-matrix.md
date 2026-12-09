@@ -50,16 +50,11 @@ Each application is an owner with its own deploy pipeline.
 
 ### Current state and backup coverage
 
-Hetzner received a verified one-off B2 recovery snapshot and an independent
-encrypted Mac copy on 2026-11-15, covering active application directories,
-container mounts and host configuration. This does not change the deployed
-daily legacy job's narrower scope. The additional cloud check after pruning
-was blocked by the B2 read cap; full cloud and Mac restore checks passed before
-replacement. See [backup refresh](runbooks/backup-refresh.md) and
-[the journal](journal/2026-11.md) for exact snapshot IDs and remaining checks.
-The follow-up bucket consolidation keeps only `vps-hetzner-prod/`, uploaded
-from the independent Mac copy; both previous repository prefixes and all their
-versions were explicitly retired. Hetzner's daily job now targets that prefix.
+PraefectusAI owns the primary VPS daily Restic job and its configured path
+list. GhostRoute owns router and client recovery material. The December manual
+refresh added separate encrypted recovery archives for both VPS roles. See
+[recovery coverage](runbooks/backup-refresh.md#recovery-coverage) for the
+contents and verification recorded for each set.
 
 My AI Office's actual mounted state root is
 `/opt/benka-hermes/production/cutover-20260906/state` (including its private
@@ -68,8 +63,7 @@ exist. Inventory retains the actual state root and the
 `career-copilot_dashboard_state` volume as candidate scope alongside digest
 volumes and the workspace. The operator subsequently retired the entire Hermes
 B2 repository on 2026-11-15 and disabled its schedule (`backup_enabled: false`).
-There is no current Hermes recovery history in this bucket. Do not re-enable
-or recreate it through routine maintenance without a new operator decision.
+The December manual Hermes archives have their own manifests. Enabling scheduled coverage for these application paths requires an operator decision.
 
 The old office candidate builds and two failed/pre-refresh Career Copilot
 workspace copies were archived locally and removed on 2026-11-13. Active

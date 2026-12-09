@@ -31,14 +31,11 @@ Repository configuration and installed scripts are not yet identical:
   Hermes still has a verified Docker → nss-lookup → Unbound → Docker unit
   cycle. Routing-owned resolver configuration needs a separate owner fix;
   monitoring does not alter it or restart Docker.
-- B2 was consolidated on 2026-11-15 at the operator's explicit request:
-  only the verified Hetzner repository under `vps-hetzner-prod/` remains.
-  Both old prefixes and their versions were removed, including Hermes history.
-  Hermes backup scheduling is disabled (`backup_enabled: false`); candidate
-  paths are retained for an explicitly approved future setup. Hetzner's daily
-  job targets the new prefix but retains its narrower legacy path scope.
-  The identical Mac copy was restore-tested; new B2 object hashes/sizes match.
-  Further cloud reads are blocked by the account download cap until resolved.
+- The primary VPS timer writes daily Restic snapshots for its configured
+  paths. The December manual refresh covers both VPS roles and the router
+  recovery bundle. Hermes scheduling is disabled in inventory. See
+  [recovery coverage](runbooks/backup-refresh.md#recovery-coverage) for
+  archive contents and verification results.
 - `99-verify.yml` checks host guardrails but currently does not assert the
   full expected-container set or Docker health. A green gate is not proof of
   application business behavior or complete backup coverage.
@@ -183,7 +180,7 @@ source adapter.
 | Execution | `benka-hermes-redis-1` and six `benka-hermes-worker-*` containers | Record health and restart evidence. Do not replay streams or restart workers automatically. |
 | Knowledge and routing | `benka-hermes-wiki-1`, `benka-hermes-lightrag-1`, `benka-hermes-omniroute-1` | Keep the application state intact; changes to embeddings, models, indexes, or provider configuration belong to `my-ai-office`. |
 | Durable state | `/opt/benka-hermes/production/cutover-20260906/state` | Actual bind-mount root, including private data. Desired encrypted backup source; absent from the installed backup script. Do not read, copy to Git, recursively `chown` or prune application state. |
-| Career Copilot dashboard | `career-copilot-dashboard` in `/opt/career-copilot` | Application-owned; read-only workspace from `/opt/career-copilot/workspace`, loopback `8100`. The workspace is backed up; the separate durable request/check volume is configured but awaiting backup deployment. |
+| Career Copilot dashboard | `career-copilot-dashboard` in `/opt/career-copilot` | Application-owned; read-only workspace from `/opt/career-copilot/workspace`, loopback `8100`. The workspace and durable request/check volume are candidate inputs for an application backup; the Hermes schedule is disabled. |
 | Career Copilot gateway | `career-copilot-gateway` | Application-owned Caddy TLS + Basic Auth on loopback `8445`; public through the routing-owned exact-SNI route on `443`. Docker health and current bindings were checked on 2026-11-13. |
 
 ## Installed Software Versions
